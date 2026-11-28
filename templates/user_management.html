@@ -1,0 +1,168 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>User Management | StockTrack</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/user_management.css') }}">
+</head>
+<body>
+    <div class="users-container">
+
+        <header class="users-header">
+            <a href="{{ url_for('home') }}" class="brand">◆ StockTrack</a>
+            <a href="{{ url_for('home') }}" class="back-link">← Back to Dashboard</a>
+        </header>
+
+        <main class="users-content">
+
+            <div class="page-heading">
+                <span class="eyebrow">ADMINISTRATION</span>
+                <h1>User Management</h1>
+                <p>Create staff accounts and manage user access.</p>
+            </div>
+
+            {% with messages = get_flashed_messages(with_categories=true) %}
+                {% if messages %}
+                    <div class="flash-messages">
+                        {% for category, message in messages %}
+                            <div class="flash-message {{ category }}">
+                                {{ message }}
+                            </div>
+                        {% endfor %}
+                    </div>
+                {% endif %}
+            {% endwith %}
+
+            <section class="users-card">
+                <div class="card-heading">
+                    <div class="card-icon">＋</div>
+                    <div>
+                        <h2>Create Staff Account</h2>
+                        <p>Add a new staff member to your StockTrack workspace.</p>
+                    </div>
+                </div>
+
+                <form method="POST" action="{{ url_for('user_management') }}">
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+
+                    <div class="form-group">
+                        <label for="username">Username</label>
+                        <input
+                            type="text"
+                            id="username"
+                            name="username"
+                            placeholder="Enter staff username"
+                            minlength="3"
+                            maxlength="30"
+                            autocomplete="off"
+                            required
+                        >
+                        <small>Username must be between 3 and 30 characters.</small>
+                    </div>
+
+                    <div class="form-group">
+                        <label for="password">Temporary Password</label>
+                        <input
+                            type="password"
+                            id="password"
+                            name="password"
+                            placeholder="Enter temporary password"
+                            minlength="8"
+                            autocomplete="new-password"
+                            required
+                        >
+                        <small>Password must contain at least 8 characters.</small>
+                    </div>
+
+                    <button type="submit" class="submit-button">
+                        Create Staff Account
+                    </button>
+                </form>
+            </section>
+
+            <section class="users-card user-list-card">
+                <div class="card-heading">
+                    <div class="card-icon">👥</div>
+                    <div>
+                        <h2>Registered Users</h2>
+                        <p>View and manage all StockTrack accounts.</p>
+                    </div>
+                    <span class="user-count">
+                        {{ users|length }} User{{ '' if users|length == 1 else 's' }}
+                    </span>
+                </div>
+
+                <div class="table-wrapper">
+                    <table>
+                        <thead>
+                            <tr>
+                                <th>Username</th>
+                                <th>Role</th>
+                                <th>Status</th>
+                                <th>Created At</th>
+                                <th>Action</th>
+                            </tr>
+                        </thead>
+
+                        <tbody>
+                            {% for user in users %}
+                            <tr>
+                                <td class="username-cell">
+                                    {{ user.username }}
+                                    {% if user.id == session.get('user_id') %}
+                                        <small>You</small>
+                                    {% endif %}
+                                </td>
+
+                                <td>
+                                    <span class="role-badge {{ user.role }}">
+                                        {{ user.role|capitalize }}
+                                    </span>
+                                </td>
+
+                                <td>
+                                    <span class="status-badge {{ 'active' if user.is_active else 'inactive' }}">
+                                        {{ 'Active' if user.is_active else 'Inactive' }}
+                                    </span>
+                                </td>
+
+                                <td class="date-cell">{{ user.created_at }}</td>
+
+                                <td>
+                                    {% if user.role == 'staff' %}
+                                        <form
+                                            method="POST"
+                                            action="{{ url_for('toggle_user_status', user_id=user.id) }}"
+                                        >
+                                            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+
+                                            <button
+                                                type="submit"
+                                                class="action-button {{ 'deactivate' if user.is_active else 'activate' }}"
+                                            >
+                                                {{ 'Deactivate' if user.is_active else 'Activate' }}
+                                            </button>
+                                        </form>
+                                    {% else %}
+                                        <span class="protected-label">Protected</span>
+                                    {% endif %}
+                                </td>
+                            </tr>
+                            {% else %}
+                            <tr>
+                                <td colspan="5" class="empty-state">
+                                    No users found.
+                                </td>
+                            </tr>
+                            {% endfor %}
+                        </tbody>
+                    </table>
+                </div>
+            </section>
+
+        </main>
+    </div>
+</body>
+</html>

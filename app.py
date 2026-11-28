@@ -88,6 +88,21 @@ def init_db():
                 "UPDATE users SET role = 'admin' WHERE username = ?",
                 ("admin",)
             )
+        # Add active status column to existing users table
+        user_columns = {
+            row["name"]
+            for row in conn.execute(
+                "PRAGMA table_info(users)"
+            ).fetchall()
+        }
+
+        if "is_active" not in user_columns:
+            conn.execute("""
+                ALTER TABLE users
+                ADD COLUMN is_active INTEGER NOT NULL DEFAULT 1
+                CHECK (is_active IN (0, 1))
+            """)
+
         # Add SKU column if it does not exist
         product_columns = {
             row["name"]
@@ -236,17 +251,29 @@ def login_required(view):
             flash("Please login to access this page.", "error")
             return redirect(url_for("login"))
 
+        conn = get_db()
+
+        user = conn.execute(
+            "SELECT is_active FROM users WHERE id = ?",
+            (session["user_id"],)
+        ).fetchone()
+
+        if not user or not user["is_active"]:
+            session.clear()
+            flash(
+                "Your account is inactive. Please contact an administrator.",
+                "error"
+            )
+            return redirect(url_for("login"))
+
         return view(*args, **kwargs)
 
     return wrapped_view
 
 def admin_required(view):
     @wraps(view)
+    @login_required
     def wrapped_view(*args, **kwargs):
-        if "user_id" not in session:
-            flash("Please login to access this page.", "error")
-            return redirect(url_for("login"))
-
         if session.get("role") != "admin":
             flash("You do not have permission to access this page.", "error")
             return redirect(url_for("home"))
@@ -271,14 +298,21 @@ def login():
         if user and check_password_hash(
             user["password_hash"], password
         ):
-            session.clear()
-            session["user_id"] = user["id"]
-            session["username"] = user["username"]
-            session["role"] = user["role"]
-            flash("Login successful!", "success")
-            return redirect(url_for("home"))
+            if not user["is_active"]:
+                flash(
+                    "Your account is inactive. Please contact an administrator.",
+                    "error"
+                )
+            else:
+                session.clear()
+                session["user_id"] = user["id"]
+                session["username"] = user["username"]
+                session["role"] = user["role"]
+                flash("Login successful!", "success")
+                return redirect(url_for("home"))
 
-        flash("Invalid username or password.", "error")
+        else:
+            flash("Invalid username or password.", "error")
 
     return render_template("login.html")
 
@@ -375,6 +409,90 @@ def account_settings():
                 return redirect(url_for("account_settings"))
 
     return render_template("account_settings.html")
+
+@app.route("/user-management", methods=["GET", "POST"])
+@admin_required
+def user_management():
+    conn = get_db()
+
+    if request.method == "POST":
+        username = request.form.get("username", "").strip()
+        password = request.form.get("password", "")
+
+        if not username:
+            flash("Username cannot be empty.", "error")
+
+        elif len(username) < 3 or len(username) > 30:
+            flash("Username must be between 3 and 30 characters.", "error")
+
+        elif len(password) < 8:
+            flash("Password must be at least 8 characters long.", "error")
+
+        else:
+            if create_user(username, password):
+                flash("Staff account created successfully!", "success")
+            else:
+                flash("This username is already taken.", "error")
+
+        return redirect(url_for("user_management"))
+
+    users = conn.execute("""
+        SELECT id, username, role, is_active, created_at
+        FROM users
+        ORDER BY
+            CASE role WHEN 'admin' THEN 0 ELSE 1 END,
+            username COLLATE NOCASE
+    """).fetchall()
+
+    return render_template(
+        "user_management.html",
+        users=users
+    )
+
+@app.route(
+    "/user-management/<int:user_id>/toggle-status",
+    methods=["POST"]
+)
+@admin_required
+def toggle_user_status(user_id):
+    conn = get_db()
+
+    if user_id == session["user_id"]:
+        flash("You cannot deactivate your own account.", "error")
+        return redirect(url_for("user_management"))
+
+    user = conn.execute(
+        "SELECT id, username, role, is_active FROM users WHERE id = ?",
+        (user_id,)
+    ).fetchone()
+
+    if not user:
+        flash("User not found.", "error")
+
+    elif user["role"] != "staff":
+        flash("Admin accounts cannot be deactivated here.", "error")
+
+    else:
+        new_status = 0 if user["is_active"] else 1
+
+        conn.execute(
+            "UPDATE users SET is_active = ? WHERE id = ?",
+            (new_status, user_id)
+        )
+        conn.commit()
+
+        if new_status:
+            flash(
+                f"Account '{user['username']}' activated successfully!",
+                "success"
+            )
+        else:
+            flash(
+                f"Account '{user['username']}' deactivated successfully!",
+                "success"
+            )
+
+    return redirect(url_for("user_management"))
 
 @app.route("/")
 @login_required
