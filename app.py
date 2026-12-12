@@ -208,6 +208,31 @@ def init_db():
             ON stock_movements(product_id, id DESC)
         """)
 
+        # Create activity logs table
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS activity_logs (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                user_id INTEGER,
+                username TEXT NOT NULL,
+                action TEXT NOT NULL,
+                details TEXT NOT NULL,
+                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                FOREIGN KEY (user_id) REFERENCES users(id)
+                ON DELETE SET NULL
+            )
+        """)
+
+        # Optimize activity log queries
+        conn.execute("""
+            CREATE INDEX IF NOT EXISTS idx_activity_logs_created_at
+            ON activity_logs(created_at DESC, id DESC)
+        """)
+
+        conn.execute("""
+            CREATE INDEX IF NOT EXISTS idx_activity_logs_user_id
+            ON activity_logs(user_id)
+        """)
+
         conn.commit()
 
     except sqlite3.Error:
@@ -447,6 +472,23 @@ def user_management():
     return render_template(
         "user_management.html",
         users=users
+    )
+
+@app.route("/activity-log")
+@admin_required
+def activity_log():
+    conn = get_db()
+
+    logs = conn.execute("""
+        SELECT username, action, details, created_at
+        FROM activity_logs
+        ORDER BY id DESC
+        LIMIT 200
+    """).fetchall()
+
+    return render_template(
+        "activity_log.html",
+        logs=logs
     )
 
 @app.route(
@@ -831,6 +873,20 @@ def import_inventory():
 
     return redirect(url_for("home"))
 
+def log_activity(conn, action, details):
+    conn.execute(
+        """
+        INSERT INTO activity_logs (user_id, username, action, details)
+        VALUES (?, ?, ?, ?)
+        """,
+        (
+            session.get("user_id"),
+            session.get("username", "Unknown"),
+            action,
+            details
+        )
+    )
+
 @app.route("/add-product", methods=["POST"])
 @admin_required
 def add_product():
@@ -879,15 +935,44 @@ def add_product():
         (sku, product_id)
     )
 
+    log_activity(
+        conn,
+        "Product Created",
+        f"Created product '{name}' (SKU: {sku}, ID: {product_id})"
+    )
     conn.commit()
     flash("Product added successfully!", "success")
     return redirect(url_for("home"))
-
 
 @app.route("/delete-product/<int:product_id>", methods=["POST"])
 @admin_required
 def delete_product(product_id):
     conn = get_db()
+
+    product = conn.execute(
+        """
+        SELECT name, category, quantity, price, sku
+        FROM products
+        WHERE id = ?
+        """,
+        (product_id,)
+    ).fetchone()
+
+    if product is None:
+        flash("Product not found.", "error")
+        return redirect(url_for("home"))
+
+    name, category, quantity, price, sku = product
+
+    log_activity(
+        conn,
+        "Product Deleted",
+        (
+            f"Deleted product ID {product_id} (SKU: {sku}). "
+            f"Name='{name}', Category='{category}', "
+            f"Quantity={quantity}, Price={price}."
+        )
+    )
 
     conn.execute(
         "DELETE FROM products WHERE id = ?",
@@ -934,7 +1019,11 @@ def edit_product(product_id):
         return redirect(url_for("home"))
 
     old_product = conn.execute(
-        "SELECT name, quantity FROM products WHERE id = ?",
+        """
+        SELECT name, category, quantity, price, sku
+        FROM products
+        WHERE id = ?
+        """,
         (product_id,)
     ).fetchone()
 
@@ -942,7 +1031,7 @@ def edit_product(product_id):
         flash("Product not found.", "error")
         return redirect(url_for("home"))
 
-    old_name, previous_quantity = old_product
+    old_name, old_category, previous_quantity, old_price, old_sku = old_product
 
     conn.execute("""
         UPDATE products
@@ -966,7 +1055,20 @@ def edit_product(product_id):
             quantity
         ))
 
+    log_activity(
+        conn,
+        "Product Updated",
+        (
+            f"Updated product ID {product_id} (SKU: {old_sku}). "
+            f"Old: Name='{old_name}', Category='{old_category}', "
+            f"Quantity={previous_quantity}, Price={old_price}. "
+            f"New: Name='{name}', Category='{category}', "
+            f"Quantity={quantity}, Price={price}."
+        )
+    )
+
     conn.commit()
+
     flash("Product updated successfully!", "success")
     return redirect(url_for("home"))
 
@@ -994,7 +1096,7 @@ def update_stock(product_id):
         conn.execute("BEGIN IMMEDIATE")
 
         product = conn.execute(
-            "SELECT name, quantity FROM products WHERE id = ?",
+            "SELECT name, quantity, sku FROM products WHERE id = ?",
             (product_id,)
         ).fetchone()
 
@@ -1003,7 +1105,7 @@ def update_stock(product_id):
             flash("Product not found.", "error")
             return redirect(url_for("home"))
 
-        product_name, current_quantity = product
+        product_name, current_quantity, product_sku = product
 
         if action == "out" and quantity_change > current_quantity:
             conn.rollback()
@@ -1036,6 +1138,18 @@ def update_stock(product_id):
             current_quantity,
             new_quantity
         ))
+
+        log_activity(
+            conn,
+            "Stock Updated",
+            (
+                f"{movement_action} for product '{product_name}' "
+                f"(SKU: {product_sku}, ID: {product_id}). "
+                f"Quantity changed by {quantity_change}. "
+                f"Previous stock: {current_quantity}, "
+                f"New stock: {new_quantity}."
+            )
+        )
 
         conn.commit()
 

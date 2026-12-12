@@ -1,0 +1,85 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Activity Log | StockTrack</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/activity_log.css') }}">
+</head>
+<body>
+    <div class="activity-container">
+
+        <header class="activity-header">
+            <a href="{{ url_for('home') }}" class="brand">◆ StockTrack</a>
+            <a href="{{ url_for('home') }}" class="back-link">← Back to Dashboard</a>
+        </header>
+
+        <main class="activity-content">
+
+            <div class="page-heading">
+                <span class="eyebrow">ADMINISTRATION</span>
+                <h1>Activity Log</h1>
+                <p>Monitor user actions and track changes across your StockTrack workspace.</p>
+            </div>
+
+            <section class="activity-card">
+
+                <div class="card-heading">
+                    <div class="card-icon">📋</div>
+                    <div>
+                        <h2>Recent Activities</h2>
+                        <p>Latest 200 recorded activities, newest first.</p>
+                    </div>
+                    <span class="activity-count">
+                        {{ logs|length }} Records
+                    </span>
+                </div>
+
+                {% if logs %}
+                <div class="table-wrapper">
+                    <table>
+                        <thead>
+                            <tr>
+                                <th>User</th>
+                                <th>Activity</th>
+                                <th>Details</th>
+                                <th>Date &amp; Time (UTC)</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {% for log in logs %}
+                            <tr>
+                                <td class="username">
+                                    {{ log.username }}
+                                </td>
+                                <td>
+                                    <span class="action-badge {{ log.action|lower|replace(' ', '-') }}">
+                                        {{ log.action }}
+                                    </span>
+                                </td>
+                                <td class="details">
+                                    {{ log.details }}
+                                </td>
+                                <td class="timestamp">
+                                    {{ log.created_at }}
+                                </td>
+                            </tr>
+                            {% endfor %}
+                        </tbody>
+                    </table>
+                </div>
+                {% else %}
+                <div class="empty-state">
+                    <div class="empty-icon">📭</div>
+                    <h3>No activities recorded yet</h3>
+                    <p>User and product activities will appear here.</p>
+                </div>
+                {% endif %}
+
+            </section>
+
+        </main>
+    </div>
+</body>
+</html>
