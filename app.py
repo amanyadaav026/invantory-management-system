@@ -9,6 +9,8 @@ import csv
 import io
 import os
 import logging
+import math
+import time
 
 load_dotenv()
 logging.basicConfig(
@@ -18,6 +20,9 @@ logging.basicConfig(
 )
 
 app = Flask(__name__)
+# Login brute-force protection settings
+MAX_LOGIN_ATTEMPTS = 5
+LOGIN_LOCKOUT_SECONDS = 15 * 60
 app.secret_key = os.getenv("SECRET_KEY")
 
 csrf = CSRFProtect(app)
@@ -28,6 +33,8 @@ if not app.secret_key:
 app.config["SESSION_COOKIE_HTTPONLY"] = True
 app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
 app.config["SESSION_COOKIE_SECURE"] = False
+# Maximum request upload size: 5 MB
+app.config["MAX_CONTENT_LENGTH"] = 5 * 1024 * 1024
 
 def get_db():
     if "db" not in g:
@@ -209,6 +216,17 @@ def init_db():
             ON stock_movements(product_id, id DESC)
         """)
 
+        # Create login attempts table
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS login_attempts (
+                username TEXT NOT NULL,
+                ip_address TEXT NOT NULL,
+                failed_attempts INTEGER NOT NULL DEFAULT 0,
+                locked_until INTEGER,
+                PRIMARY KEY (username, ip_address)
+            )
+        """)
+
         # Create activity logs table
         conn.execute("""
             CREATE TABLE IF NOT EXISTS activity_logs (
@@ -270,6 +288,63 @@ def create_user(username, password):
         conn.rollback()
         return False
 
+def get_client_ip():
+    return request.remote_addr or "unknown"
+
+def is_login_locked(conn, username, ip_address):
+    attempt = conn.execute(
+        """
+        SELECT locked_until
+        FROM login_attempts
+        WHERE username = ? AND ip_address = ?
+        """,
+        (username, ip_address)
+    ).fetchone()
+
+    if not attempt or not attempt["locked_until"]:
+        return False
+
+    if int(time.time()) >= attempt["locked_until"]:
+        conn.execute(
+            """
+            DELETE FROM login_attempts
+            WHERE username = ? AND ip_address = ?
+            """,
+            (username, ip_address)
+        )
+        conn.commit()
+        return False
+
+    return True
+
+
+def record_failed_login(conn, username, ip_address):
+    now = int(time.time())
+
+    conn.execute(
+        """
+        INSERT INTO login_attempts (
+            username, ip_address, failed_attempts, locked_until
+        )
+        VALUES (?, ?, 1, NULL)
+        ON CONFLICT(username, ip_address)
+        DO UPDATE SET
+            failed_attempts = failed_attempts + 1,
+            locked_until = CASE
+                WHEN failed_attempts + 1 >= ?
+                THEN ?
+                ELSE NULL
+            END
+        """,
+        (
+            username,
+            ip_address,
+            MAX_LOGIN_ATTEMPTS,
+            now + LOGIN_LOCKOUT_SECONDS
+        )
+    )
+    conn.commit()
+
 def login_required(view):
     @wraps(view)
     def wrapped_view(*args, **kwargs):
@@ -320,32 +395,48 @@ def login():
     if request.method == "POST":
         username = request.form.get("username", "").strip()
         password = request.form.get("password", "")
+        ip_address = get_client_ip()
 
         conn = get_db()
+
+        # Check whether this username and IP are locked
+        if is_login_locked(conn, username, ip_address):
+            flash("Invalid username or password.", "error")
+            return render_template("login.html")
 
         user = conn.execute(
             "SELECT * FROM users WHERE username = ?",
             (username,)
         ).fetchone()
 
-        if user and check_password_hash(
-            user["password_hash"], password
+        # Validate credentials and account status
+        if (
+            user
+            and check_password_hash(user["password_hash"], password)
+            and user["is_active"]
         ):
-            if not user["is_active"]:
-                flash(
-                    "Your account is inactive. Please contact an administrator.",
-                    "error"
-                )
-            else:
-                session.clear()
-                session["user_id"] = user["id"]
-                session["username"] = user["username"]
-                session["role"] = user["role"]
-                flash("Login successful!", "success")
-                return redirect(url_for("home"))
+            # Reset failed attempts after successful login
+            conn.execute(
+                """
+                DELETE FROM login_attempts
+                WHERE username = ? AND ip_address = ?
+                """,
+                (username, ip_address)
+            )
+            conn.commit()
 
-        else:
-            flash("Invalid username or password.", "error")
+            session.clear()
+            session["user_id"] = user["id"]
+            session["username"] = user["username"]
+            session["role"] = user["role"]
+
+            flash("Login successful!", "success")
+            return redirect(url_for("home"))
+
+        # Record failed login attempt
+        record_failed_login(conn, username, ip_address)
+
+        flash("Invalid username or password.", "error")
 
     return render_template("login.html")
 
@@ -913,7 +1004,13 @@ def import_inventory():
                 quantity = int(row.get("Quantity", ""))
                 price = float(row.get("Unit Price (INR)", ""))
 
-                if not name or not category or quantity < 0 or not (price >= 0):
+                if (
+                    not name
+                    or not category
+                    or quantity < 0
+                    or not math.isfinite(price)
+                    or price < 0
+                ):
                     invalid += 1
                     continue
 
@@ -995,11 +1092,10 @@ def add_product():
     except ValueError:
         flash("Quantity must be a whole number and price must be a valid number.", "error")
         return redirect(url_for("home"))
-    
-    if quantity < 0 or price < 0:
-        flash("Quantity and price cannot be negative.", "error")
-        return redirect(url_for("home"))
 
+    if quantity < 0 or not math.isfinite(price) or price < 0:
+        flash("Quantity must be non-negative and price must be a valid non-negative number.", "error")
+        return redirect(url_for("home"))
 
     conn = get_db()
 
@@ -1094,8 +1190,8 @@ def edit_product(product_id):
         flash("Quantity must be a whole number and price must be a valid number.", "error")
         return redirect(url_for("home"))
 
-    if quantity < 0 or price < 0:
-        flash("Quantity and price cannot be negative.", "error")
+    if quantity < 0 or not math.isfinite(price) or price < 0:
+        flash("Quantity must be non-negative and price must be a valid non-negative number.", "error")
         return redirect(url_for("home"))
 
     conn = get_db()
@@ -1303,6 +1399,13 @@ def product_details(product_id):
 @app.errorhandler(404)
 def page_not_found(error):
     return render_template("404.html"), 404
+
+@app.errorhandler(413)
+def request_too_large(error):
+    return (
+        "Upload rejected. Maximum allowed request size is 5 MB.",
+        413
+    )
 
 @app.errorhandler(500)
 def internal_server_error(error):
