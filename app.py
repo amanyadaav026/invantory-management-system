@@ -300,7 +300,14 @@ def admin_required(view):
     @wraps(view)
     @login_required
     def wrapped_view(*args, **kwargs):
-        if session.get("role") != "admin":
+        conn = get_db()
+
+        user = conn.execute(
+            "SELECT role FROM users WHERE id = ?",
+            (session["user_id"],)
+        ).fetchone()
+
+        if not user or user["role"] != "admin":
             flash("You do not have permission to access this page.", "error")
             return redirect(url_for("home"))
 
