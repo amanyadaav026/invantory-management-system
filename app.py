@@ -23,6 +23,8 @@ app = Flask(__name__)
 # Login brute-force protection settings
 MAX_LOGIN_ATTEMPTS = 5
 LOGIN_LOCKOUT_SECONDS = 15 * 60
+# Maximum number of CSV data rows allowed
+MAX_CSV_ROWS = 1000
 app.secret_key = os.getenv("SECRET_KEY")
 
 csrf = CSRFProtect(app)
@@ -990,13 +992,20 @@ def import_inventory():
             flash("Invalid CSV format. Please use a StockTrack inventory CSV.")
             return redirect(url_for("home"))
 
+        # Reject CSV files containing more than 1,000 data rows
+        csv_rows = list(reader)
+
+        if len(csv_rows) > MAX_CSV_ROWS:
+            flash("CSV file exceeds the maximum limit of 1,000 data rows.")
+            return redirect(url_for("home"))
+
         conn = get_db()
 
         imported = 0
         duplicates = 0
         invalid = 0
 
-        for row in reader:
+        for row in csv_rows:
             name = (row.get("Product Name") or "").strip()
             category = (row.get("Category") or "").strip()
 
