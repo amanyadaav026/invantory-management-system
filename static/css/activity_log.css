@@ -271,3 +271,157 @@ tbody tr:hover {
         font-size: 26px;
     }
 }
+
+/* Activity Log Username Search */
+.activity-search {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin: 20px 0;
+    flex-wrap: wrap;
+}
+
+.activity-search input {
+    flex: 1 1 200px;
+    min-width: 200px;
+    padding: 11px 14px;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    background: #ffffff;
+    color: var(--text-primary);
+    font-size: 14px;
+    outline: none;
+    transition: border-color 0.2s ease, box-shadow 0.2s ease;
+}
+
+.activity-search input:focus {
+    border-color: var(--blue);
+    box-shadow: 0 0 0 3px rgba(66, 99, 235, 0.12);
+}
+
+/* Activity Type Filter */
+.activity-search select {
+    flex: 1 1 170px;
+    min-width: 170px;
+    padding: 11px 14px;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    background: #ffffff;
+    color: var(--text-primary);
+    font-size: 14px;
+    cursor: pointer;
+    outline: none;
+    transition: border-color 0.2s ease, box-shadow 0.2s ease;
+}
+
+.activity-search select:focus {
+    border-color: var(--blue);
+    box-shadow: 0 0 0 3px rgba(66, 99, 235, 0.12);
+}
+
+/* Activity Log Date Filters */
+.activity-search input[type="date"] {
+    flex: 1 1 160px;
+    min-width: 160px;
+    padding: 11px 14px;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    background: #ffffff;
+    color: var(--text-primary);
+    font-size: 14px;
+    cursor: pointer;
+    outline: none;
+    transition: border-color 0.2s ease, box-shadow 0.2s ease;
+}
+
+.activity-search input[type="date"]:focus {
+    border-color: var(--blue);
+    box-shadow: 0 0 0 3px rgba(66, 99, 235, 0.12);
+}
+
+/* Apply Filters Button */
+.activity-search button {
+    flex: 0 0 auto;
+    padding: 11px 20px;
+    border: none;
+    border-radius: 8px;
+    background: var(--blue);
+    color: #ffffff;
+    font-size: 14px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: opacity 0.2s ease;
+}
+
+.activity-search button:hover {
+    opacity: 0.9;
+}
+
+/* Clear Filters Link */
+.activity-search .clear-search {
+    color: var(--text-secondary);
+    font-size: 14px;
+    font-weight: 500;
+    text-decoration: none;
+}
+
+.activity-search .clear-search:hover {
+    color: var(--blue);
+    text-decoration: underline;
+}
+
+/* Activity Log Pagination */
+.pagination {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 15px;
+    flex-wrap: wrap;
+    padding-top: 22px;
+    margin-top: 20px;
+    border-top: 1px solid var(--border);
+}
+
+.pagination-info {
+    color: var(--text-secondary);
+    font-size: 13px;
+}
+
+.pagination-controls {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    flex-wrap: wrap;
+}
+
+.pagination-controls a {
+    min-width: 36px;
+    padding: 9px 12px;
+    border: 1px solid var(--border);
+    border-radius: 7px;
+    color: var(--text-primary);
+    background: #ffffff;
+    font-size: 13px;
+    font-weight: 600;
+    text-align: center;
+    text-decoration: none;
+    transition: all 0.2s ease;
+}
+
+.pagination-controls a:hover {
+    border-color: var(--blue);
+    color: var(--blue);
+}
+
+.pagination-controls a.active {
+    border-color: var(--blue);
+    background: var(--blue);
+    color: #ffffff;
+}
+
+@media (max-width: 650px) {
+    .pagination {
+        align-items: flex-start;
+        flex-direction: column;
+    }
+}

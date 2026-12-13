@@ -3,6 +3,7 @@ from flask_wtf.csrf import CSRFProtect
 from dotenv import load_dotenv
 from werkzeug.security import generate_password_hash, check_password_hash
 from functools import wraps
+from datetime import datetime
 import sqlite3
 import csv
 import io
@@ -479,16 +480,101 @@ def user_management():
 def activity_log():
     conn = get_db()
 
-    logs = conn.execute("""
+    search = request.args.get("search", "").strip()
+    action = request.args.get("action", "").strip()
+
+    start_date = request.args.get("start_date", "").strip()
+    end_date = request.args.get("end_date", "").strip()
+
+    allowed_actions = (
+        "Product Created",
+        "Product Updated",
+        "Product Deleted",
+        "Stock Updated"
+    )
+
+    if action not in allowed_actions:
+        action = ""
+
+    for date_value in (start_date, end_date):
+        if date_value:
+            try:
+                datetime.strptime(date_value, "%Y-%m-%d")
+            except ValueError:
+                start_date = ""
+                end_date = ""
+                break
+
+    if start_date and end_date and start_date > end_date:
+        start_date = ""
+        end_date = ""
+
+    conditions = []
+    params = []
+
+    if search:
+        conditions.append("username LIKE ?")
+        params.append(f"%{search}%")
+
+    if action:
+        conditions.append("action = ?")
+        params.append(action)
+
+    if start_date:
+        conditions.append("created_at >= ?")
+        params.append(f"{start_date} 00:00:00")
+
+    if end_date:
+        conditions.append("created_at <= ?")
+        params.append(f"{end_date} 23:59:59")
+
+    # Count matching records
+    count_query = "SELECT COUNT(*) FROM activity_logs"
+
+    if conditions:
+        count_query += " WHERE " + " AND ".join(conditions)
+
+    total_records = conn.execute(
+        count_query, params
+    ).fetchone()[0]
+
+    # Pagination settings
+    per_page = 10
+    total_pages = max(1, (total_records + per_page - 1) // per_page)
+
+    try:
+        page = int(request.args.get("page", 1))
+    except ValueError:
+        page = 1
+
+    page = max(1, min(page, total_pages))
+    offset = (page - 1) * per_page
+
+    # Fetch current page records
+    query = """
         SELECT username, action, details, created_at
         FROM activity_logs
-        ORDER BY id DESC
-        LIMIT 200
-    """).fetchall()
+    """
+
+    if conditions:
+        query += " WHERE " + " AND ".join(conditions)
+
+    query += " ORDER BY id DESC LIMIT ? OFFSET ?"
+
+    logs = conn.execute(
+        query, params + [per_page, offset]
+    ).fetchall()
 
     return render_template(
         "activity_log.html",
-        logs=logs
+        logs=logs,
+        search=search,
+        action=action,
+        start_date=start_date,
+        end_date=end_date,
+        page=page,
+        total_pages=total_pages,
+        total_records=total_records
     )
 
 @app.route(

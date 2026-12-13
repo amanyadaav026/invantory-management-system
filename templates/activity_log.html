@@ -29,12 +29,49 @@
                     <div class="card-icon">📋</div>
                     <div>
                         <h2>Recent Activities</h2>
-                        <p>Latest 200 recorded activities, newest first.</p>
+                        <p>Browse and filter recorded activities, newest first.</p>
                     </div>
                     <span class="activity-count">
-                        {{ logs|length }} Records
+                        {{ total_records }} Records
                     </span>
                 </div>
+
+                <form method="GET" action="{{ url_for('activity_log') }}" class="activity-search">
+                    <input
+                        type="search"
+                        name="search"
+                        placeholder="Search by username..."
+                        value="{{ search }}"
+                    >
+
+                    <select name="action">
+                        <option value="">All Activities</option>
+                        <option value="Product Created" {% if action == 'Product Created' %}selected{% endif %}>Product Created</option>
+                        <option value="Product Updated" {% if action == 'Product Updated' %}selected{% endif %}>Product Updated</option>
+                        <option value="Product Deleted" {% if action == 'Product Deleted' %}selected{% endif %}>Product Deleted</option>
+                        <option value="Stock Updated" {% if action == 'Stock Updated' %}selected{% endif %}>Stock Updated</option>
+                    </select>
+
+                    <input
+                        type="date"
+                        name="start_date"
+                        value="{{ start_date }}"
+                        aria-label="From date"
+                    >
+
+                    <input
+                        type="date"
+                        name="end_date"
+                        value="{{ end_date }}"
+                        aria-label="To date"
+                    >
+
+                    <button type="submit">Apply Filters</button>
+
+                    {% if search or action or start_date or end_date %}
+                        <a href="{{ url_for('activity_log') }}" class="clear-search">Clear</a>
+                    {% endif %}
+                </form>
 
                 {% if logs %}
                 <div class="table-wrapper">
@@ -69,6 +106,40 @@
                         </tbody>
                     </table>
                 </div>
+
+                <div class="pagination">
+                    <span class="pagination-info">
+                        Showing
+                        {{ (page - 1) * 10 + 1 if total_records else 0 }}
+                        –
+                        {{ [page * 10, total_records] | min }}
+                        of {{ total_records }} records
+                    </span>
+
+                    <div class="pagination-controls">
+                        {% if page > 1 %}
+                            <a href="{{ url_for('activity_log', search=search, action=action, start_date=start_date, end_date=end_date, page=page-1) }}">
+                                Previous
+                            </a>
+                        {% endif %}
+
+                        {% for page_num in range(1, total_pages + 1) %}
+                            <a
+                                href="{{ url_for('activity_log', search=search, action=action, start_date=start_date, end_date=end_date, page=page_num) }}"
+                                class="{% if page_num == page %}active{% endif %}"
+                            >
+                                {{ page_num }}
+                            </a>
+                        {% endfor %}
+
+                        {% if page < total_pages %}
+                            <a href="{{ url_for('activity_log', search=search, action=action, start_date=start_date, end_date=end_date, page=page+1) }}">
+                                Next
+                            </a>
+                        {% endif %}
+                    </div>
+                </div>
+
                 {% else %}
                 <div class="empty-state">
                     <div class="empty-icon">📭</div>
