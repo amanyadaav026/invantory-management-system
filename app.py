@@ -905,6 +905,17 @@ def home():
         category_analytics=category_analytics
     )
 
+def safe_csv_cell(value):
+    value = str(value) if value is not None else ""
+
+    # Prevent spreadsheet formula injection
+    check_value = value.lstrip()
+
+    if check_value.startswith(("=", "+", "-", "@", "\t", "\r", "\n")):
+        return "'" + value
+
+    return value
+
 @app.route("/export-inventory")
 @admin_required
 def export_inventory():
@@ -930,9 +941,9 @@ def export_inventory():
     for product in products:
         writer.writerow([
             product["id"],
-            product["sku"],
-            product["name"],
-            product["category"],
+            safe_csv_cell(product["sku"]),
+            safe_csv_cell(product["name"]),
+            safe_csv_cell(product["category"]),
             product["quantity"],
             f'{product["price"]:.2f}',
             f'{product["quantity"] * product["price"]:.2f}'
