@@ -34,7 +34,11 @@ if not app.secret_key:
 
 app.config["SESSION_COOKIE_HTTPONLY"] = True
 app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
-app.config["SESSION_COOKIE_SECURE"] = False
+
+# Enable secure session cookies in production (HTTPS only)
+app.config["SESSION_COOKIE_SECURE"] = (
+    os.getenv("APP_ENV", "development").lower() == "production"
+)
 
 # Maximum request upload size: 5 MB
 app.config["MAX_CONTENT_LENGTH"] = 5 * 1024 * 1024
