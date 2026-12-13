@@ -137,6 +137,20 @@ def init_db():
                 CHECK (is_active IN (0, 1))
             """)
 
+        # Add session version column to invalidate old sessions
+        user_columns = {
+            row["name"]
+            for row in conn.execute(
+                "PRAGMA table_info(users)"
+            ).fetchall()
+        }
+
+        if "session_version" not in user_columns:
+            conn.execute("""
+                ALTER TABLE users
+                ADD COLUMN session_version INTEGER NOT NULL DEFAULT 0
+            """)
+
         # Add SKU column if it does not exist
         product_columns = {
             row["name"]
@@ -381,9 +395,18 @@ def login_required(view):
         conn = get_db()
 
         user = conn.execute(
-            "SELECT is_active FROM users WHERE id = ?",
+            "SELECT is_active, session_version FROM users WHERE id = ?",
             (session["user_id"],)
         ).fetchone()
+
+        # Invalidate sessions created before a password change
+        if (
+            not user
+            or session.get("session_version") != user["session_version"]
+        ):
+            session.clear()
+            flash("Your session has expired. Please login again.", "error")
+            return redirect(url_for("login"))
 
         if not user or not user["is_active"]:
             session.clear()
@@ -455,6 +478,7 @@ def login():
             session["user_id"] = user["id"]
             session["username"] = user["username"]
             session["role"] = user["role"]
+            session["session_version"] = user["session_version"]
 
             flash("Login successful!", "success")
             return redirect(url_for("home"))
@@ -550,13 +574,23 @@ def account_settings():
                 )
 
                 conn.execute(
-                    "UPDATE users SET password_hash = ? WHERE id = ?",
+                    """
+                    UPDATE users
+                    SET password_hash = ?,
+                        session_version = session_version + 1
+                    WHERE id = ?
+                    """,
                     (password_hash, session["user_id"])
                 )
                 conn.commit()
 
-                flash("Password changed successfully!", "success")
-                return redirect(url_for("account_settings"))
+                session.clear()
+
+                flash(
+                    "Password changed successfully. Please login again.",
+                    "success"
+                )
+                return redirect(url_for("login"))
 
     return render_template("account_settings.html")
 
