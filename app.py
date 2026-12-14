@@ -12,6 +12,7 @@ import logging
 import math
 import time
 import tempfile
+import re
 
 load_dotenv()
 logging.basicConfig(
@@ -33,6 +34,13 @@ LOGIN_LOCKOUT_SECONDS = 15 * 60
 
 # Maximum number of CSV data rows allowed
 MAX_CSV_ROWS = 1000
+
+# Database backup retention settings
+MAX_BACKUPS = 10
+BACKUP_FILENAME_PATTERN = re.compile(
+    r"^stocktrack_\d{8}_\d{6}_\d{6}\.db$"
+)
+
 app.secret_key = os.getenv("SECRET_KEY")
 
 csrf = CSRFProtect(app)
@@ -1187,6 +1195,62 @@ def create_database_backup():
 
     return backup_path
 
+def get_database_backups():
+    os.makedirs(BACKUP_DIR, exist_ok=True)
+
+    backups = []
+
+    for filename in os.listdir(BACKUP_DIR):
+        if not BACKUP_FILENAME_PATTERN.fullmatch(filename):
+            continue
+
+        backup_path = os.path.join(BACKUP_DIR, filename)
+
+        if os.path.islink(backup_path) or not os.path.isfile(backup_path):
+            continue
+
+        try:
+            file_stat = os.stat(backup_path)
+
+            backups.append({
+                "filename": filename,
+                "size": file_stat.st_size,
+                "created_at": datetime.fromtimestamp(
+                    file_stat.st_mtime
+                ).strftime("%d %b %Y, %I:%M %p")
+            })
+
+        except OSError:
+            app.logger.exception(
+                "Unable to read backup file: %s", filename
+            )
+
+    backups.sort(
+        key=lambda backup: backup["filename"],
+        reverse=True
+    )
+
+    return backups
+
+
+def cleanup_old_database_backups():
+    backups = get_database_backups()
+
+    for backup in backups[MAX_BACKUPS:]:
+        backup_path = os.path.join(
+            BACKUP_DIR,
+            backup["filename"]
+        )
+
+        try:
+            os.remove(backup_path)
+
+        except OSError:
+            app.logger.exception(
+                "Unable to delete old backup: %s",
+                backup["filename"]
+            )
+
 REQUIRED_BACKUP_TABLES = {
     "products": {
         "id", "name", "category", "quantity", "price", "sku"
@@ -1279,6 +1343,7 @@ def database_backup():
     if request.method == "POST":
         try:
             backup_path = create_database_backup()
+            cleanup_old_database_backups()
 
             conn = get_db()
             log_activity(
@@ -1300,7 +1365,70 @@ def database_backup():
             flash("Database backup failed. Please try again.", "error")
             return redirect(url_for("database_backup"))
 
-    return render_template("database_backup.html")
+    backups = get_database_backups()
+
+    return render_template(
+        "database_backup.html",
+        backups=backups
+    )
+
+@app.route("/database-backup/download/<filename>")
+@admin_required
+def download_database_backup(filename):
+    if not BACKUP_FILENAME_PATTERN.fullmatch(filename):
+        flash("Invalid backup filename.", "error")
+        return redirect(url_for("database_backup"))
+
+    backup_path = os.path.join(BACKUP_DIR, filename)
+
+    if (
+        os.path.islink(backup_path)
+        or not os.path.isfile(backup_path)
+    ):
+        flash("Backup file not found.", "error")
+        return redirect(url_for("database_backup"))
+
+    return send_file(
+        backup_path,
+        mimetype="application/x-sqlite3",
+        as_attachment=True,
+        download_name=filename
+    )
+
+@app.route("/database-backup/delete/<filename>", methods=["POST"])
+@admin_required
+def delete_database_backup(filename):
+    if not BACKUP_FILENAME_PATTERN.fullmatch(filename):
+        flash("Invalid backup filename.", "error")
+        return redirect(url_for("database_backup"))
+
+    backup_path = os.path.join(BACKUP_DIR, filename)
+
+    if (
+        os.path.islink(backup_path)
+        or not os.path.isfile(backup_path)
+    ):
+        flash("Backup file not found.", "error")
+        return redirect(url_for("database_backup"))
+
+    try:
+        os.remove(backup_path)
+
+        conn = get_db()
+        log_activity(
+            conn,
+            "Database Backup Deleted",
+            filename
+        )
+        conn.commit()
+
+        flash("Backup deleted successfully.", "success")
+
+    except (OSError, sqlite3.Error):
+        app.logger.exception("Database backup deletion failed.")
+        flash("Unable to delete backup.", "error")
+
+    return redirect(url_for("database_backup"))
 
 @app.route("/database-restore", methods=["GET", "POST"])
 @admin_required
@@ -1394,10 +1522,19 @@ def database_restore():
                 )
 
             session.clear()
+
+            try:
+                cleanup_old_database_backups()
+            except Exception:
+                app.logger.exception(
+                    "Backup retention cleanup failed after database restore."
+                )
+
             flash(
                 "Database restored successfully. Please log in again.",
                 "success"
             )
+
             return redirect(url_for("login"))
 
         except Exception:

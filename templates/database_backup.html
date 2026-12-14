@@ -43,6 +43,62 @@
                 Only administrators can create database backups.
             </p>
         </main>
+
+        <section class="backup-history">
+            <h2>Backup History</h2>
+            <p class="history-description">
+                View, download, or delete your existing database backups.
+                The latest 10 backups are retained automatically.
+            </p>
+
+            {% if backups %}
+                <div class="backup-list">
+                    {% for backup in backups %}
+                        <div class="backup-item">
+                            <div class="backup-details">
+                                <h3>{{ backup.filename }}</h3>
+                                <p>Created: {{ backup.created_at }}</p>
+                                <p>
+                                    Size: {{ "%.2f"|format(backup.size / 1024) }} KB
+                                </p>
+                            </div>
+
+                            <div class="backup-actions">
+                                <a
+                                    href="{{ url_for('download_database_backup', filename=backup.filename) }}"
+                                    class="download-backup"
+                                >
+                                    Download
+                                </a>
+
+                                <form
+                                    method="POST"
+                                    action="{{ url_for('delete_database_backup', filename=backup.filename) }}"
+                                    onsubmit="return confirm('Are you sure you want to delete this backup?');"
+                                >
+                                    <input
+                                        type="hidden"
+                                        name="csrf_token"
+                                        value="{{ csrf_token() }}"
+                                    >
+                                    <button
+                                        type="submit"
+                                        class="delete-backup"
+                                    >
+                                        Delete
+                                    </button>
+                                </form>
+                            </div>
+                        </div>
+                    {% endfor %}
+                </div>
+            {% else %}
+                <p class="empty-backups">
+                    No database backups available yet.
+                </p>
+            {% endif %}
+        </section>
+
     </div>
 </body>
 </html>
