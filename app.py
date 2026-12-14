@@ -1,4 +1,4 @@
-from flask import Flask, render_template, request, redirect, url_for, flash, Response, g, jsonify, session
+from flask import Flask, render_template, request, redirect, url_for, flash, Response, g, jsonify, session, send_file
 from flask_wtf.csrf import CSRFProtect
 from dotenv import load_dotenv
 from werkzeug.security import generate_password_hash, check_password_hash
@@ -11,6 +11,7 @@ import os
 import logging
 import math
 import time
+import tempfile
 
 load_dotenv()
 logging.basicConfig(
@@ -20,9 +21,16 @@ logging.basicConfig(
 )
 
 app = Flask(__name__)
+
+# Database and backup locations
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+DATABASE_PATH = os.path.join(BASE_DIR, "inventory.db")
+BACKUP_DIR = os.path.join(BASE_DIR, "backups")
+
 # Login brute-force protection settings
 MAX_LOGIN_ATTEMPTS = 5
 LOGIN_LOCKOUT_SECONDS = 15 * 60
+
 # Maximum number of CSV data rows allowed
 MAX_CSV_ROWS = 1000
 app.secret_key = os.getenv("SECRET_KEY")
@@ -65,7 +73,7 @@ def add_security_headers(response):
 def get_db():
     if "db" not in g:
         try:
-            db = sqlite3.connect("inventory.db")
+            db = sqlite3.connect(DATABASE_PATH)
             db.row_factory = sqlite3.Row
             db.execute("PRAGMA foreign_keys = ON")
             g.db = db
@@ -1154,6 +1162,257 @@ def log_activity(conn, action, details):
             details
         )
     )
+
+def create_database_backup():
+    os.makedirs(BACKUP_DIR, exist_ok=True)
+
+    timestamp = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
+    backup_filename = f"stocktrack_{timestamp}.db"
+    backup_path = os.path.join(BACKUP_DIR, backup_filename)
+
+    source_conn = sqlite3.connect(DATABASE_PATH)
+    backup_conn = sqlite3.connect(backup_path)
+
+    try:
+        source_conn.backup(backup_conn)
+
+    except sqlite3.Error:
+        if os.path.exists(backup_path):
+            os.remove(backup_path)
+        raise
+
+    finally:
+        backup_conn.close()
+        source_conn.close()
+
+    return backup_path
+
+REQUIRED_BACKUP_TABLES = {
+    "products": {
+        "id", "name", "category", "quantity", "price", "sku"
+    },
+    "users": {
+        "id", "username", "password_hash", "created_at",
+        "role", "is_active", "session_version"
+    },
+    "stock_movements": {
+        "id", "product_id", "original_product_id",
+        "product_name", "action", "quantity_change",
+        "previous_quantity", "new_quantity", "created_at"
+    },
+    "activity_logs": {
+        "id", "user_id", "username", "action",
+        "details", "created_at"
+    },
+    "login_attempts": {
+        "username", "ip_address", "failed_attempts",
+        "locked_until"
+    }
+}
+
+def validate_backup_database(database_path):
+    conn = sqlite3.connect(database_path)
+
+    try:
+        integrity = conn.execute(
+            "PRAGMA integrity_check"
+        ).fetchone()
+
+        if not integrity or integrity[0] != "ok":
+            return False
+
+        tables = {
+            row[0]
+            for row in conn.execute(
+                """
+                SELECT name
+                FROM sqlite_master
+                WHERE type = 'table'
+                AND name NOT LIKE 'sqlite_%'
+                """
+            ).fetchall()
+        }
+
+        if tables != set(REQUIRED_BACKUP_TABLES.keys()):
+            return False
+
+        for table_name, required_columns in REQUIRED_BACKUP_TABLES.items():
+            columns = {
+                row[1]
+                for row in conn.execute(
+                    f'PRAGMA table_info("{table_name}")'
+                ).fetchall()
+            }
+
+            if not required_columns.issubset(columns):
+                return False
+
+        invalid_objects = conn.execute(
+            """
+            SELECT name
+            FROM sqlite_master
+            WHERE type IN ('trigger', 'view')
+            """
+        ).fetchall()
+
+        if invalid_objects:
+            return False
+
+        foreign_key_errors = conn.execute(
+            "PRAGMA foreign_key_check"
+        ).fetchall()
+
+        if foreign_key_errors:
+            return False
+
+        return True
+
+    except sqlite3.Error:
+        return False
+
+    finally:
+        conn.close()
+
+@app.route("/database-backup", methods=["GET", "POST"])
+@admin_required
+def database_backup():
+    if request.method == "POST":
+        try:
+            backup_path = create_database_backup()
+
+            conn = get_db()
+            log_activity(
+                conn,
+                "Database Backup Created",
+                os.path.basename(backup_path)
+            )
+            conn.commit()
+
+            return send_file(
+                backup_path,
+                mimetype="application/x-sqlite3",
+                as_attachment=True,
+                download_name=os.path.basename(backup_path)
+            )
+
+        except (sqlite3.Error, OSError):
+            app.logger.exception("Database backup failed.")
+            flash("Database backup failed. Please try again.", "error")
+            return redirect(url_for("database_backup"))
+
+    return render_template("database_backup.html")
+
+@app.route("/database-restore", methods=["GET", "POST"])
+@admin_required
+def database_restore():
+    if request.method == "POST":
+        uploaded_file = request.files.get("backup_file")
+
+        if not uploaded_file or not uploaded_file.filename:
+            flash("Please select a backup file.", "error")
+            return redirect(url_for("database_restore"))
+
+        if not uploaded_file.filename.lower().endswith(".db"):
+            flash("Only SQLite .db backup files are allowed.", "error")
+            return redirect(url_for("database_restore"))
+
+        os.makedirs(BACKUP_DIR, exist_ok=True)
+
+        temp_file = tempfile.NamedTemporaryFile(
+            suffix=".db",
+            dir=BACKUP_DIR,
+            delete=False
+        )
+        temp_path = temp_file.name
+        temp_file.close()
+
+        safety_backup_path = None
+        restore_completed = False
+
+        try:
+            uploaded_file.save(temp_path)
+
+            if not validate_backup_database(temp_path):
+                flash("Invalid or incompatible backup file.", "error")
+                return redirect(url_for("database_restore"))
+
+            safety_backup_path = create_database_backup()
+
+            conn = get_db()
+            conn.commit()
+
+            source_conn = sqlite3.connect(temp_path)
+
+            try:
+                source_conn.backup(conn)
+                conn.commit()
+                restore_completed = True
+
+            except Exception:
+                conn.rollback()
+                app.logger.exception("Database restore operation failed.")
+
+                recovery_conn = sqlite3.connect(safety_backup_path)
+
+                try:
+                    recovery_conn.backup(conn)
+                    conn.commit()
+                except Exception:
+                    conn.rollback()
+                    app.logger.exception(
+                        "CRITICAL: Automatic database recovery failed."
+                    )
+                    raise
+                finally:
+                    recovery_conn.close()
+
+                raise
+
+            finally:
+                source_conn.close()
+
+            # Log separately so logging failure cannot misreport restoration.
+            try:
+                conn.execute(
+                    """
+                    INSERT INTO activity_logs
+                    (user_id, username, action, details)
+                    VALUES (NULL, ?, ?, ?)
+                    """,
+                    (
+                        session.get("username", "Unknown"),
+                        "Database Restored",
+                        "Database restored from uploaded backup."
+                    )
+                )
+                conn.commit()
+
+            except sqlite3.Error:
+                conn.rollback()
+                app.logger.exception(
+                    "Database restored, but activity logging failed."
+                )
+
+            session.clear()
+            flash(
+                "Database restored successfully. Please log in again.",
+                "success"
+            )
+            return redirect(url_for("login"))
+
+        except Exception:
+            app.logger.exception("Database restore failed.")
+            flash(
+                "Database restore failed. Check the backup and server logs.",
+                "error"
+            )
+            return redirect(url_for("database_restore"))
+
+        finally:
+            if os.path.exists(temp_path):
+                os.remove(temp_path)
+
+    return render_template("database_restore.html")
 
 @app.route("/add-product", methods=["POST"])
 @admin_required

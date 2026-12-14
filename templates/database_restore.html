@@ -1,0 +1,63 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Database Restore | StockTrack</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/database_restore.css') }}">
+</head>
+<body>
+    <div class="page-container">
+        <header class="page-header">
+            <a href="{{ url_for('home') }}" class="back-link">← Back to Dashboard</a>
+            <h1>Database Restore</h1>
+            <p>Restore StockTrack using a previously created database backup.</p>
+        </header>
+
+        {% with messages = get_flashed_messages(with_categories=true) %}
+            {% if messages %}
+                {% for category, message in messages %}
+                    <div class="flash-message {{ category }}">{{ message }}</div>
+                {% endfor %}
+            {% endif %}
+        {% endwith %}
+
+        <main class="restore-card">
+            <div class="restore-icon">⚠️</div>
+            <h2>Restore Database</h2>
+
+            <p>
+                Upload a valid StockTrack database backup file (.db).
+                The current database will be replaced by the uploaded backup.
+            </p>
+
+            <div class="warning">
+                Warning: This operation replaces your current database.
+                A safety backup will be created automatically before restoration.
+            </div>
+
+            <form method="POST" enctype="multipart/form-data">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+
+                <label for="backup_file">Select Backup File</label>
+                <input
+                    type="file"
+                    id="backup_file"
+                    name="backup_file"
+                    accept=".db"
+                    required
+                >
+
+                <button type="submit">
+                    Restore Database
+                </button>
+            </form>
+
+            <p class="restore-note">
+                Only administrators can restore the database.
+                Maximum upload size: 5 MB.
+            </p>
+        </main>
+    </div>
+</body>
+</html>

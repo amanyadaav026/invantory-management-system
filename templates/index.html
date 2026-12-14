@@ -44,6 +44,12 @@
                 <a class="nav-link" href="{{ url_for('activity_log') }}">
                     <span class="nav-icon">📋</span> Activity Log
                 </a>
+                <a class="nav-link" href="{{ url_for('database_backup') }}">
+                    <span class="nav-icon">💾</span> Database Backup
+                </a>
+                <a class="nav-link" href="{{ url_for('database_restore') }}">
+                    <span class="nav-icon">⚠️</span> Database Restore
+                </a>
                 {% endif %}
             </nav>
 
