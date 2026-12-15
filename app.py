@@ -25,8 +25,14 @@ app = Flask(__name__)
 
 # Database and backup locations
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
-DATABASE_PATH = os.path.join(BASE_DIR, "inventory.db")
-BACKUP_DIR = os.path.join(BASE_DIR, "backups")
+DATABASE_PATH = os.getenv(
+    "DATABASE_PATH",
+    os.path.join(BASE_DIR, "inventory.db")
+)
+BACKUP_DIR = os.getenv(
+    "BACKUP_DIR",
+    os.path.join(BASE_DIR, "backups")
+)
 
 # Login brute-force protection settings
 MAX_LOGIN_ATTEMPTS = 5
@@ -474,12 +480,17 @@ def login():
             (username,)
         ).fetchone()
 
-        # Validate credentials and account status
-        if (
-            user
-            and check_password_hash(user["password_hash"], password)
-            and user["is_active"]
-        ):
+        # Validate credentials
+        if user and check_password_hash(user["password_hash"], password):
+
+            # Reject inactive accounts
+            if not user["is_active"]:
+                flash(
+                    "Your account is inactive. Please contact an administrator.",
+                    "error"
+                )
+                return render_template("login.html")
+
             # Reset failed attempts after successful login
             conn.execute(
                 """

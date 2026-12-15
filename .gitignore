@@ -8,3 +8,5 @@ inventory.db
 stocktrack.log
 # Database backups and restore files
 backups/
+# Pytest cache
+.pytest_cache/
