@@ -9,22 +9,37 @@ import csv
 import io
 import os
 import logging
+from logging.handlers import RotatingFileHandler
 import math
 import time
 import tempfile
 import re
 
 load_dotenv()
+
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+LOG_FILE = os.path.join(BASE_DIR, "stocktrack.log")
+
+file_handler = RotatingFileHandler(
+    LOG_FILE,
+    maxBytes=5 * 1024 * 1024,
+    backupCount=5
+)
+
+file_handler.setFormatter(
+    logging.Formatter(
+        "%(asctime)s - %(levelname)s - %(message)s"
+    )
+)
+
 logging.basicConfig(
-    filename="stocktrack.log",
     level=logging.ERROR,
-    format="%(asctime)s - %(levelname)s - %(message)s"
+    handlers=[file_handler]
 )
 
 app = Flask(__name__)
 
 # Database and backup locations
-BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 DATABASE_PATH = os.getenv(
     "DATABASE_PATH",
     os.path.join(BASE_DIR, "inventory.db")
@@ -1897,4 +1912,5 @@ def internal_server_error(error):
     return render_template("500.html"), 500
 
 if __name__ == "__main__":
-    app.run(debug=True)
+    is_development = os.getenv("APP_ENV", "development").lower() == "development"
+    app.run(debug=is_development)
