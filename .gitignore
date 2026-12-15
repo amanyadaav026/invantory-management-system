@@ -10,3 +10,8 @@ stocktrack.log
 backups/
 # Pytest cache
 .pytest_cache/
+
+# Coverage reports
+.coverage
+.coverage.*
+htmlcov/

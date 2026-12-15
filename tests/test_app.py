@@ -316,33 +316,6 @@ def test_staff_cannot_access_database_backup(client):
     assert response.status_code == 302
     assert "/" in response.location
 
-def test_staff_cannot_access_database_backup(client):
-    from app import create_user
-
-    with client.application.app_context():
-        assert create_user("backup_staff", "StaffPassword123!")
-
-    # Login as staff
-    client.post(
-        "/login",
-        data={
-            "username": "backup_staff",
-            "password": "StaffPassword123!"
-        }
-    )
-
-    # Staff cannot view backup page
-    response = client.get("/database-backup")
-
-    assert response.status_code == 302
-    assert "/" in response.location
-
-    # Staff cannot create backup
-    response = client.post("/database-backup")
-
-    assert response.status_code == 302
-    assert "/" in response.location
-
 def test_invalid_database_backup_rejected(client):
     from app import create_user, get_db
 
@@ -1482,3 +1455,1247 @@ def test_staff_cannot_export_inventory(client):
 
     assert response.status_code == 302
     assert response.mimetype != "text/csv"
+
+def test_admin_can_access_activity_log(client):
+    from app import create_user, get_db
+
+    with client.application.app_context():
+        assert create_user(
+            "activity_admin",
+            "ActivityAdminPassword123!"
+        )
+
+        conn = get_db()
+        conn.execute(
+            "UPDATE users SET role = 'admin' WHERE username = ?",
+            ("activity_admin",)
+        )
+        conn.commit()
+
+    response = client.post(
+        "/login",
+        data={
+            "username": "activity_admin",
+            "password": "ActivityAdminPassword123!"
+        }
+    )
+
+    assert response.status_code == 302
+
+    response = client.get("/activity-log")
+
+    assert response.status_code == 200
+    assert b"Activity" in response.data
+
+def test_activity_log_search_by_username(client):
+    from app import create_user, get_db
+
+    with client.application.app_context():
+        assert create_user(
+            "search_admin",
+            "SearchAdminPassword123!"
+        )
+
+        conn = get_db()
+
+        conn.execute(
+            "UPDATE users SET role = 'admin' WHERE username = ?",
+            ("search_admin",)
+        )
+
+        admin_id = conn.execute(
+            "SELECT id FROM users WHERE username = ?",
+            ("search_admin",)
+        ).fetchone()["id"]
+
+        conn.execute(
+            """
+            INSERT INTO activity_logs (
+                user_id, username, action, details, created_at
+            )
+            VALUES (?, ?, ?, ?, ?)
+            """,
+            (
+                admin_id,
+                "alice_staff",
+                "Product Created",
+                "Alice created a product",
+                "2026-12-15 08:00:00"
+            )
+        )
+
+        conn.execute(
+            """
+            INSERT INTO activity_logs (
+                user_id, username, action, details, created_at
+            )
+            VALUES (?, ?, ?, ?, ?)
+            """,
+            (
+                admin_id,
+                "bob_staff",
+                "Product Created",
+                "Bob created a product",
+                "2026-12-15 08:01:00"
+            )
+        )
+
+        conn.commit()
+
+    client.post(
+        "/login",
+        data={
+            "username": "search_admin",
+            "password": "SearchAdminPassword123!"
+        }
+    )
+
+    response = client.get("/activity-log?search=alice_staff")
+
+    assert response.status_code == 200
+    assert b"alice_staff" in response.data
+    assert b"bob_staff" not in response.data
+
+def test_activity_log_filters_by_action(client):
+    from app import create_user, get_db
+
+    with client.application.app_context():
+        assert create_user(
+            "action_admin",
+            "ActionAdminPassword123!"
+        )
+
+        conn = get_db()
+        conn.execute(
+            "UPDATE users SET role = 'admin' WHERE username = ?",
+            ("action_admin",)
+        )
+
+        conn.execute(
+            """
+            INSERT INTO activity_logs (
+                username, action, details, created_at
+            )
+            VALUES (?, ?, ?, ?)
+            """,
+            (
+                "aman_user",
+                "Product Created",
+                "Product was created",
+                "2026-12-15 10:00:00"
+            )
+        )
+
+        conn.execute(
+            """
+            INSERT INTO activity_logs (
+                username, action, details, created_at
+            )
+            VALUES (?, ?, ?, ?)
+            """,
+            (
+                "aman_user",
+                "Product Deleted",
+                "Product was deleted",
+                "2026-12-15 10:01:00"
+            )
+        )
+
+        conn.commit()
+
+    client.post(
+        "/login",
+        data={
+            "username": "action_admin",
+            "password": "ActionAdminPassword123!"
+        }
+    )
+
+    response = client.get(
+        "/activity-log?action=Product%20Created"
+    )
+
+    assert response.status_code == 200
+    assert b"Product was created" in response.data
+    assert b"Product was deleted" not in response.data
+
+def test_activity_log_filters_by_date_range(client):
+    from app import create_user, get_db
+
+    with client.application.app_context():
+        assert create_user(
+            "date_admin",
+            "DateAdminPassword123!"
+        )
+
+        conn = get_db()
+        conn.execute(
+            "UPDATE users SET role = 'admin' WHERE username = ?",
+            ("date_admin",)
+        )
+
+        conn.execute(
+            """
+            INSERT INTO activity_logs (
+                username, action, details, created_at
+            )
+            VALUES (?, ?, ?, ?)
+            """,
+            (
+                "aman_user",
+                "Product Created",
+                "Product created on December 14",
+                "2026-12-14 10:00:00"
+            )
+        )
+
+        conn.execute(
+            """
+            INSERT INTO activity_logs (
+                username, action, details, created_at
+            )
+            VALUES (?, ?, ?, ?)
+            """,
+            (
+                "aman_user",
+                "Product Created",
+                "Product created on December 15",
+                "2026-12-15 10:00:00"
+            )
+        )
+
+        conn.commit()
+
+    client.post(
+        "/login",
+        data={
+            "username": "date_admin",
+            "password": "DateAdminPassword123!"
+        }
+    )
+
+    response = client.get(
+        "/activity-log?start_date=2026-12-15&end_date=2026-12-15"
+    )
+
+    assert response.status_code == 200
+    assert b"Product created on December 15" in response.data
+    assert b"Product created on December 14" not in response.data
+
+def test_activity_log_ignores_invalid_date(client):
+    from app import create_user, get_db
+
+    with client.application.app_context():
+        assert create_user(
+            "invalid_date_admin",
+            "InvalidDatePassword123!"
+        )
+
+        conn = get_db()
+        conn.execute(
+            "UPDATE users SET role = 'admin' WHERE username = ?",
+            ("invalid_date_admin",)
+        )
+
+        conn.execute(
+            """
+            INSERT INTO activity_logs (
+                username, action, details, created_at
+            )
+            VALUES (?, ?, ?, ?)
+            """,
+            (
+                "aman_user",
+                "Product Created",
+                "Valid activity entry",
+                "2026-12-15 10:00:00"
+            )
+        )
+
+        conn.commit()
+
+    client.post(
+        "/login",
+        data={
+            "username": "invalid_date_admin",
+            "password": "InvalidDatePassword123!"
+        }
+    )
+
+    response = client.get(
+        "/activity-log?start_date=invalid-date"
+    )
+
+    assert response.status_code == 200
+    assert b"Valid activity entry" in response.data
+
+def test_activity_log_ignores_reversed_date_range(client):
+    from app import create_user, get_db
+
+    with client.application.app_context():
+        assert create_user(
+            "range_admin",
+            "RangeAdminPassword123!"
+        )
+
+        conn = get_db()
+        conn.execute(
+            "UPDATE users SET role = 'admin' WHERE username = ?",
+            ("range_admin",)
+        )
+
+        for details, date in [
+            ("Earlier activity", "2026-12-14 10:00:00"),
+            ("Later activity", "2026-12-15 10:00:00")
+        ]:
+            conn.execute(
+                """
+                INSERT INTO activity_logs (
+                    username, action, details, created_at
+                )
+                VALUES (?, ?, ?, ?)
+                """,
+                ("aman_user", "Product Created", details, date)
+            )
+
+        conn.commit()
+
+    client.post(
+        "/login",
+        data={
+            "username": "range_admin",
+            "password": "RangeAdminPassword123!"
+        }
+    )
+
+    response = client.get(
+        "/activity-log?start_date=2026-12-15&end_date=2026-12-14"
+    )
+
+    assert response.status_code == 200
+    assert b"Earlier activity" in response.data
+    assert b"Later activity" in response.data
+
+def test_activity_log_pagination(client):
+    from app import create_user, get_db
+
+    with client.application.app_context():
+        assert create_user(
+            "pagination_admin",
+            "PaginationAdminPassword123!"
+        )
+
+        conn = get_db()
+        conn.execute(
+            "UPDATE users SET role = 'admin' WHERE username = ?",
+            ("pagination_admin",)
+        )
+
+        for i in range(12):
+            conn.execute(
+                """
+                INSERT INTO activity_logs (
+                    username, action, details, created_at
+                )
+                VALUES (?, ?, ?, ?)
+                """,
+                (
+                    "aman_user",
+                    "Product Created",
+                    f"Pagination record {i + 1}",
+                    f"2026-12-15 10:{i:02d}:00"
+                )
+            )
+
+        conn.commit()
+
+    client.post(
+        "/login",
+        data={
+            "username": "pagination_admin",
+            "password": "PaginationAdminPassword123!"
+        }
+    )
+
+    response = client.get("/activity-log")
+
+    assert response.status_code == 200
+    assert b"Pagination record 12" in response.data
+    assert b"Pagination record 3" in response.data
+    assert b"Pagination record 2" not in response.data
+    assert b"Pagination record 1</" not in response.data
+
+def test_activity_log_second_page(client):
+    from app import create_user, get_db
+
+    with client.application.app_context():
+        assert create_user(
+            "second_page_admin",
+            "SecondPageAdminPassword123!"
+        )
+
+        conn = get_db()
+        conn.execute(
+            "UPDATE users SET role = 'admin' WHERE username = ?",
+            ("second_page_admin",)
+        )
+
+        for i in range(12):
+            conn.execute(
+                """
+                INSERT INTO activity_logs (
+                    username, action, details, created_at
+                )
+                VALUES (?, ?, ?, ?)
+                """,
+                (
+                    "aman_user",
+                    "Product Created",
+                    f"Second page record {i + 1}",
+                    f"2026-12-15 10:{i:02d}:00"
+                )
+            )
+
+        conn.commit()
+
+    client.post(
+        "/login",
+        data={
+            "username": "second_page_admin",
+            "password": "SecondPageAdminPassword123!"
+        }
+    )
+
+    response = client.get("/activity-log?page=2")
+
+    assert response.status_code == 200
+    assert b"Second page record 2" in response.data
+    assert b"Second page record 1" in response.data
+    assert b"Second page record 3" not in response.data
+
+def test_activity_log_handles_invalid_page_number(client):
+    from app import create_user, get_db
+
+    with client.application.app_context():
+        assert create_user(
+            "invalid_page_admin",
+            "InvalidPageAdminPassword123!"
+        )
+
+        conn = get_db()
+        conn.execute(
+            "UPDATE users SET role = 'admin' WHERE username = ?",
+            ("invalid_page_admin",)
+        )
+
+        conn.execute(
+            """
+            INSERT INTO activity_logs (
+                username, action, details, created_at
+            )
+            VALUES (?, ?, ?, ?)
+            """,
+            (
+                "aman_user",
+                "Product Created",
+                "First page activity",
+                "2026-12-15 10:00:00"
+            )
+        )
+
+        conn.commit()
+
+    client.post(
+        "/login",
+        data={
+            "username": "invalid_page_admin",
+            "password": "InvalidPageAdminPassword123!"
+        }
+    )
+
+    response = client.get("/activity-log?page=abc")
+
+    assert response.status_code == 200
+    assert b"First page activity" in response.data
+
+def test_activity_log_clamps_page_to_last_page(client):
+    from app import create_user, get_db
+
+    with client.application.app_context():
+        assert create_user(
+            "last_page_admin",
+            "LastPageAdminPassword123!"
+        )
+
+        conn = get_db()
+        conn.execute(
+            "UPDATE users SET role = 'admin' WHERE username = ?",
+            ("last_page_admin",)
+        )
+
+        for i in range(12):
+            conn.execute(
+                """
+                INSERT INTO activity_logs (
+                    username, action, details, created_at
+                )
+                VALUES (?, ?, ?, ?)
+                """,
+                (
+                    "aman_user",
+                    "Product Created",
+                    f"Last page record {i + 1}",
+                    f"2026-12-15 10:{i:02d}:00"
+                )
+            )
+
+        conn.commit()
+
+    client.post(
+        "/login",
+        data={
+            "username": "last_page_admin",
+            "password": "LastPageAdminPassword123!"
+        }
+    )
+
+    response = client.get("/activity-log?page=999")
+
+    assert response.status_code == 200
+    assert b"Last page record 2" in response.data
+    assert b"Last page record 1" in response.data
+    assert b"Last page record 3" not in response.data
+
+def test_failed_login_attempts_are_recorded(client):
+    from app import get_db
+
+    for _ in range(3):
+        response = client.post(
+            "/login",
+            data={
+                "username": "unknown_user",
+                "password": "WrongPassword123!"
+            }
+        )
+        assert response.status_code == 200
+
+    with client.application.app_context():
+        conn = get_db()
+        attempt = conn.execute(
+            """
+            SELECT failed_attempts
+            FROM login_attempts
+            WHERE username = ?
+            """,
+            ("unknown_user",)
+        ).fetchone()
+
+        assert attempt["failed_attempts"] == 3
+
+def test_login_locks_after_maximum_failed_attempts(client):
+    from app import get_db, MAX_LOGIN_ATTEMPTS
+
+    for _ in range(MAX_LOGIN_ATTEMPTS):
+        client.post(
+            "/login",
+            data={
+                "username": "locked_user",
+                "password": "WrongPassword123!"
+            }
+        )
+
+    with client.application.app_context():
+        conn = get_db()
+        attempt = conn.execute(
+            """
+            SELECT failed_attempts, locked_until
+            FROM login_attempts
+            WHERE username = ?
+            """,
+            ("locked_user",)
+        ).fetchone()
+
+        assert attempt["failed_attempts"] == MAX_LOGIN_ATTEMPTS
+        assert attempt["locked_until"] is not None
+
+    response = client.post(
+        "/login",
+        data={
+            "username": "locked_user",
+            "password": "WrongPassword123!"
+        }
+    )
+
+    assert response.status_code == 200
+
+def test_successful_login_resets_failed_attempts(client):
+    from app import create_user, get_db
+
+    with client.application.app_context():
+        assert create_user(
+            "reset_user",
+            "ResetUserPassword123!"
+        )
+
+        conn = get_db()
+        conn.execute(
+            """
+            INSERT INTO login_attempts (
+                username, ip_address, failed_attempts, locked_until
+            )
+            VALUES (?, ?, ?, NULL)
+            """,
+            ("reset_user", "127.0.0.1", 3)
+        )
+        conn.commit()
+
+    response = client.post(
+        "/login",
+        data={
+            "username": "reset_user",
+            "password": "ResetUserPassword123!"
+        }
+    )
+
+    assert response.status_code == 302
+
+    with client.application.app_context():
+        conn = get_db()
+        attempt = conn.execute(
+            """
+            SELECT * FROM login_attempts
+            WHERE username = ?
+            """,
+            ("reset_user",)
+        ).fetchone()
+
+        assert attempt is None
+
+def test_expired_login_lock_is_cleared(client):
+    from app import get_db, is_login_locked
+
+    with client.application.app_context():
+        conn = get_db()
+
+        conn.execute(
+            """
+            INSERT INTO login_attempts (
+                username, ip_address, failed_attempts, locked_until
+            )
+            VALUES (?, ?, ?, ?)
+            """,
+            ("expired_user", "127.0.0.1", 5, 1)
+        )
+        conn.commit()
+
+        is_locked = is_login_locked(
+            conn,
+            "expired_user",
+            "127.0.0.1"
+        )
+
+        assert is_locked is False
+
+        attempt = conn.execute(
+            """
+            SELECT * FROM login_attempts
+            WHERE username = ?
+            """,
+            ("expired_user",)
+        ).fetchone()
+
+        assert attempt is None
+
+def test_expired_login_lock_is_cleared(client):
+    from app import get_db, is_login_locked
+
+    with client.application.app_context():
+        conn = get_db()
+
+        conn.execute(
+            """
+            INSERT INTO login_attempts (
+                username, ip_address, failed_attempts, locked_until
+            )
+            VALUES (?, ?, ?, ?)
+            """,
+            ("expired_user", "127.0.0.1", 5, 1)
+        )
+        conn.commit()
+
+        is_locked = is_login_locked(
+            conn,
+            "expired_user",
+            "127.0.0.1"
+        )
+
+        assert is_locked is False
+
+        attempt = conn.execute(
+            """
+            SELECT * FROM login_attempts
+            WHERE username = ?
+            """,
+            ("expired_user",)
+        ).fetchone()
+
+        assert attempt is None
+
+def test_account_settings_rejects_invalid_usernames(client):
+    from app import create_user
+
+    with client.application.app_context():
+        assert create_user("settings_user", "SettingsPassword123!")
+
+    client.post(
+        "/login",
+        data={
+            "username": "settings_user",
+            "password": "SettingsPassword123!"
+        }
+    )
+
+    invalid_usernames = ["", "ab", "a" * 31]
+
+    for username in invalid_usernames:
+        response = client.post(
+            "/account-settings",
+            data={
+                "action": "update_username",
+                "username": username
+            }
+        )
+        assert response.status_code == 302
+
+    with client.session_transaction() as session:
+        assert session["username"] == "settings_user"
+
+
+def test_account_settings_rejects_duplicate_username(client):
+    from app import create_user
+
+    with client.application.app_context():
+        assert create_user("first_user", "FirstPassword123!")
+        assert create_user("second_user", "SecondPassword123!")
+
+    client.post(
+        "/login",
+        data={
+            "username": "second_user",
+            "password": "SecondPassword123!"
+        }
+    )
+
+    response = client.post(
+        "/account-settings",
+        data={
+            "action": "update_username",
+            "username": "first_user"
+        }
+    )
+
+    assert response.status_code == 302
+
+    with client.session_transaction() as session:
+        assert session["username"] == "second_user"
+
+
+def test_account_settings_rejects_invalid_password_changes(client):
+    from app import create_user
+
+    with client.application.app_context():
+        assert create_user("password_test_user", "CurrentPassword123!")
+
+    client.post(
+        "/login",
+        data={
+            "username": "password_test_user",
+            "password": "CurrentPassword123!"
+        }
+    )
+
+    invalid_password_cases = [
+        ("WrongPassword123!", "NewPassword123!", "NewPassword123!"),
+        ("CurrentPassword123!", "short", "short"),
+        ("CurrentPassword123!", "NewPassword123!", "DifferentPassword123!"),
+        ("CurrentPassword123!", "CurrentPassword123!", "CurrentPassword123!")
+    ]
+
+    for current, new, confirm in invalid_password_cases:
+        response = client.post(
+            "/account-settings",
+            data={
+                "action": "change_password",
+                "current_password": current,
+                "new_password": new,
+                "confirm_password": confirm
+            }
+        )
+        assert response.status_code == 200
+
+
+def test_account_settings_requires_login(client):
+    response = client.get("/account-settings")
+
+    assert response.status_code == 302
+    assert "/login" in response.location
+
+def test_admin_can_create_staff_account(client):
+    from app import create_user, get_db
+
+    with client.application.app_context():
+        assert create_user("staff_test_admin", "AdminPassword123!")
+
+        conn = get_db()
+        conn.execute(
+            "UPDATE users SET role = 'admin' WHERE username = ?",
+            ("staff_test_admin",)
+        )
+        conn.commit()
+
+    client.post(
+        "/login",
+        data={
+            "username": "staff_test_admin",
+            "password": "AdminPassword123!"
+        }
+    )
+
+    response = client.post(
+        "/user-management",
+        data={
+            "username": "new_staff",
+            "password": "StaffPassword123!"
+        }
+    )
+
+    assert response.status_code == 302
+
+    with client.application.app_context():
+        conn = get_db()
+        user = conn.execute(
+            "SELECT username, role, is_active FROM users WHERE username = ?",
+            ("new_staff",)
+        ).fetchone()
+
+        assert user is not None
+        assert user["role"] == "staff"
+        assert user["is_active"] == 1
+
+def test_user_management_rejects_invalid_account_details(client):
+    from app import create_user, get_db
+
+    with client.application.app_context():
+        assert create_user("validation_admin", "AdminPassword123!")
+
+        conn = get_db()
+        conn.execute(
+            "UPDATE users SET role = 'admin' WHERE username = ?",
+            ("validation_admin",)
+        )
+        conn.commit()
+
+    client.post(
+        "/login",
+        data={
+            "username": "validation_admin",
+            "password": "AdminPassword123!"
+        }
+    )
+
+    invalid_cases = [
+        ("", "ValidPassword123!"),
+        ("ab", "ValidPassword123!"),
+        ("a" * 31, "ValidPassword123!"),
+        ("valid_user", "short")
+    ]
+
+    for username, password in invalid_cases:
+        response = client.post(
+            "/user-management",
+            data={
+                "username": username,
+                "password": password
+            }
+        )
+        assert response.status_code == 302
+
+    with client.application.app_context():
+        conn = get_db()
+        user = conn.execute(
+            "SELECT id FROM users WHERE username = ?",
+            ("valid_user",)
+        ).fetchone()
+
+        assert user is None
+
+def test_admin_can_deactivate_and_reactivate_staff(client):
+    from app import create_user, get_db
+
+    with client.application.app_context():
+        assert create_user("status_admin", "AdminPassword123!")
+        assert create_user("status_staff", "StaffPassword123!")
+
+        conn = get_db()
+        conn.execute(
+            "UPDATE users SET role = 'admin' WHERE username = ?",
+            ("status_admin",)
+        )
+        conn.commit()
+
+        staff = conn.execute(
+            "SELECT id FROM users WHERE username = ?",
+            ("status_staff",)
+        ).fetchone()
+
+        staff_id = staff["id"]
+
+    client.post(
+        "/login",
+        data={
+            "username": "status_admin",
+            "password": "AdminPassword123!"
+        }
+    )
+
+    # Deactivate staff account
+    response = client.post(
+        f"/user-management/{staff_id}/toggle-status"
+    )
+    assert response.status_code == 302
+
+    with client.application.app_context():
+        conn = get_db()
+        user = conn.execute(
+            "SELECT is_active FROM users WHERE id = ?",
+            (staff_id,)
+        ).fetchone()
+
+        assert user["is_active"] == 0
+
+    # Reactivate staff account
+    response = client.post(
+        f"/user-management/{staff_id}/toggle-status"
+    )
+    assert response.status_code == 302
+
+    with client.application.app_context():
+        conn = get_db()
+        user = conn.execute(
+            "SELECT is_active FROM users WHERE id = ?",
+            (staff_id,)
+        ).fetchone()
+
+        assert user["is_active"] == 1
+
+def test_admin_cannot_deactivate_own_account(client):
+    from app import create_user, get_db
+
+    with client.application.app_context():
+        assert create_user("self_admin", "AdminPassword123!")
+
+        conn = get_db()
+        conn.execute(
+            "UPDATE users SET role = 'admin' WHERE username = ?",
+            ("self_admin",)
+        )
+        conn.commit()
+
+        admin = conn.execute(
+            "SELECT id FROM users WHERE username = ?",
+            ("self_admin",)
+        ).fetchone()
+
+        admin_id = admin["id"]
+
+    client.post(
+        "/login",
+        data={
+            "username": "self_admin",
+            "password": "AdminPassword123!"
+        }
+    )
+
+    response = client.post(
+        f"/user-management/{admin_id}/toggle-status"
+    )
+
+    assert response.status_code == 302
+
+    with client.application.app_context():
+        conn = get_db()
+        user = conn.execute(
+            "SELECT is_active FROM users WHERE id = ?",
+            (admin_id,)
+        ).fetchone()
+
+        assert user["is_active"] == 1
+
+def test_admin_cannot_deactivate_another_admin(client):
+    from app import create_user, get_db
+
+    with client.application.app_context():
+        assert create_user("main_admin", "MainPassword123!")
+        assert create_user("second_admin", "SecondPassword123!")
+
+        conn = get_db()
+        conn.execute(
+            "UPDATE users SET role = 'admin' WHERE username IN (?, ?)",
+            ("main_admin", "second_admin")
+        )
+        conn.commit()
+
+        second_admin = conn.execute(
+            "SELECT id FROM users WHERE username = ?",
+            ("second_admin",)
+        ).fetchone()
+
+        second_admin_id = second_admin["id"]
+
+    client.post(
+        "/login",
+        data={
+            "username": "main_admin",
+            "password": "MainPassword123!"
+        }
+    )
+
+    response = client.post(
+        f"/user-management/{second_admin_id}/toggle-status"
+    )
+
+    assert response.status_code == 302
+
+    with client.application.app_context():
+        conn = get_db()
+        user = conn.execute(
+            "SELECT is_active FROM users WHERE id = ?",
+            (second_admin_id,)
+        ).fetchone()
+
+        assert user["is_active"] == 1
+
+def test_admin_cannot_toggle_nonexistent_user(client):
+    from app import create_user, get_db
+
+    with client.application.app_context():
+        assert create_user("missing_user_admin", "AdminPassword123!")
+
+        conn = get_db()
+        conn.execute(
+            "UPDATE users SET role = 'admin' WHERE username = ?",
+            ("missing_user_admin",)
+        )
+        conn.commit()
+
+    client.post(
+        "/login",
+        data={
+            "username": "missing_user_admin",
+            "password": "AdminPassword123!"
+        }
+    )
+
+    response = client.post(
+        "/user-management/999999/toggle-status"
+    )
+
+    assert response.status_code == 302
+    assert response.location.endswith("/user-management")
+
+def test_dashboard_search_filters_products(client):
+    from app import create_user, get_db
+
+    with client.application.app_context():
+        assert create_user("search_admin", "SearchPassword123!")
+
+        conn = get_db()
+        conn.execute(
+            "UPDATE users SET role = 'admin' WHERE username = ?",
+            ("search_admin",)
+        )
+
+        conn.execute(
+            """
+            INSERT INTO products (name, category, quantity, price, sku)
+            VALUES (?, ?, ?, ?, ?)
+            """,
+            ("Gaming Laptop", "Electronics", 5, 75000, "ST-SEARCH-01")
+        )
+
+        conn.execute(
+            """
+            INSERT INTO products (name, category, quantity, price, sku)
+            VALUES (?, ?, ?, ?, ?)
+            """,
+            ("Office Chair", "Furniture", 10, 5000, "ST-SEARCH-02")
+        )
+        conn.commit()
+
+    client.post(
+        "/login",
+        data={
+            "username": "search_admin",
+            "password": "SearchPassword123!"
+        }
+    )
+
+    # Search by product name
+    response = client.get(
+        "/?search=Gaming",
+        headers={"X-Requested-With": "XMLHttpRequest"}
+    )
+
+    assert response.status_code == 200
+    data = response.get_json()
+    assert "Gaming Laptop" in data["rows_html"]
+    assert "Office Chair" not in data["rows_html"]
+
+    # Search by SKU
+    response = client.get(
+        "/?search=ST-SEARCH-02",
+        headers={"X-Requested-With": "XMLHttpRequest"}
+    )
+
+    assert response.status_code == 200
+    data = response.get_json()
+    assert "Office Chair" in data["rows_html"]
+    assert "Gaming Laptop" not in data["rows_html"]
+
+    # Filter by category
+    response = client.get(
+        "/?category=Electronics",
+        headers={"X-Requested-With": "XMLHttpRequest"}
+    )
+
+    assert response.status_code == 200
+    data = response.get_json()
+    assert "Gaming Laptop" in data["rows_html"]
+    assert "Office Chair" not in data["rows_html"]
+
+    # Sort products by name (ascending)
+    response = client.get(
+        "/?sort=name-asc",
+        headers={"X-Requested-With": "XMLHttpRequest"}
+    )
+
+    assert response.status_code == 200
+    data = response.get_json()
+    rows = data["rows_html"]
+    assert rows.index("Gaming Laptop") < rows.index("Office Chair")
+
+    # Sort products by price (ascending)
+    response = client.get(
+        "/?sort=price-asc",
+        headers={"X-Requested-With": "XMLHttpRequest"}
+    )
+
+    assert response.status_code == 200
+    data = response.get_json()
+    rows = data["rows_html"]
+    assert rows.index("Office Chair") < rows.index("Gaming Laptop")
+
+    # Invalid sort option should fall back to default
+    response = client.get(
+        "/?sort=invalid",
+        headers={"X-Requested-With": "XMLHttpRequest"}
+    )
+
+    assert response.status_code == 200
+    data = response.get_json()
+    assert data["rows_html"].index("Office Chair") < data["rows_html"].index("Gaming Laptop")
+
+    # Page below 1 should reset to page 1
+    response = client.get(
+        "/?page=0",
+        headers={"X-Requested-With": "XMLHttpRequest"}
+    )
+
+    assert response.status_code == 200
+    data = response.get_json()
+    assert data["page"] == 1
+
+    # Page beyond available pages should clamp to last page
+    response = client.get(
+        "/?page=999",
+        headers={"X-Requested-With": "XMLHttpRequest"}
+    )
+
+    assert response.status_code == 200
+    data = response.get_json()
+    assert data["page"] == 1
+    assert data["total_pages"] == 1
+
+    # Search with no matching products
+    response = client.get(
+        "/?search=NonExistentProduct",
+        headers={"X-Requested-With": "XMLHttpRequest"}
+    )
+
+    assert response.status_code == 200
+    data = response.get_json()
+    assert data["page"] == 1
+    assert data["total_pages"] == 0
+    assert data["result_count"] == 0
+
+def test_dashboard_pagination(client):
+    from app import create_user, get_db
+
+    with client.application.app_context():
+        assert create_user("pagination_admin", "PaginationPassword123!")
+
+        conn = get_db()
+        conn.execute(
+            "UPDATE users SET role = 'admin' WHERE username = ?",
+            ("pagination_admin",)
+        )
+
+        for i in range(11):
+            conn.execute(
+                """
+                INSERT INTO products (name, category, quantity, price, sku)
+                VALUES (?, ?, ?, ?, ?)
+                """,
+                (
+                    f"Pagination Product {i + 1}",
+                    "Testing",
+                    10,
+                    100,
+                    f"ST-PAGE-{i + 1:02d}"
+                )
+            )
+
+        conn.commit()
+
+    client.post(
+        "/login",
+        data={
+            "username": "pagination_admin",
+            "password": "PaginationPassword123!"
+        }
+    )
+
+    # First page should contain 10 products
+    response = client.get(
+        "/",
+        headers={"X-Requested-With": "XMLHttpRequest"}
+    )
+
+    assert response.status_code == 200
+    data = response.get_json()
+    assert data["page"] == 1
+    assert data["total_pages"] == 2
+    assert data["result_count"] == 11
+
+    # Second page should contain the remaining product
+    response = client.get(
+        "/?page=2",
+        headers={"X-Requested-With": "XMLHttpRequest"}
+    )
+
+    assert response.status_code == 200
+    data = response.get_json()
+    assert data["page"] == 2
+    assert data["total_pages"] == 2
+    assert "Pagination Product 1" in data["rows_html"]
+    assert "Pagination Product 2" not in data["rows_html"]
