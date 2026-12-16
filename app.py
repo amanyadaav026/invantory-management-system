@@ -102,9 +102,18 @@ def add_security_headers(response):
 def get_db():
     if "db" not in g:
         try:
-            db = sqlite3.connect(DATABASE_PATH)
+            os.makedirs(
+                os.path.dirname(os.path.abspath(DATABASE_PATH)),
+                exist_ok=True
+            )
+
+            db = sqlite3.connect(
+                DATABASE_PATH,
+                timeout=10
+            )
             db.row_factory = sqlite3.Row
             db.execute("PRAGMA foreign_keys = ON")
+            db.execute("PRAGMA busy_timeout = 10000")
             g.db = db
 
         except sqlite3.Error:

@@ -1,4 +1,21 @@
 
+def test_get_db_creates_missing_database_directory(app, monkeypatch, tmp_path):
+    import app as stocktrack_app
+
+    database_path = tmp_path / "nested" / "data" / "inventory.db"
+
+    monkeypatch.setattr(
+        stocktrack_app,
+        "DATABASE_PATH",
+        str(database_path)
+    )
+
+    with app.app_context():
+        conn = stocktrack_app.get_db()
+
+        assert database_path.parent.is_dir()
+        assert database_path.is_file()
+
 def test_login_page_loads(client):
     response = client.get("/login")
 
