@@ -374,6 +374,59 @@ def create_user(username, password):
         conn.rollback()
         return False
 
+def bootstrap_admin():
+    username = os.getenv("STOCKTRACK_ADMIN_USERNAME")
+    password = os.getenv("STOCKTRACK_ADMIN_PASSWORD")
+
+    if not username and not password:
+        return
+
+    if not username or not password:
+        raise RuntimeError(
+            "Both STOCKTRACK_ADMIN_USERNAME and "
+            "STOCKTRACK_ADMIN_PASSWORD must be configured."
+        )
+
+    conn = get_db()
+
+    existing = conn.execute(
+        "SELECT role, is_active FROM users WHERE username = ?",
+        (username,)
+    ).fetchone()
+
+    if existing:
+        if existing["role"] != "admin" or not existing["is_active"]:
+            raise RuntimeError(
+                "Bootstrap username already exists but is not "
+                "an active admin. Choose another username."
+            )
+        return
+
+    password_hash = generate_password_hash(
+        password,
+        method="pbkdf2:sha256"
+    )
+
+    try:
+        conn.execute(
+            """
+            INSERT INTO users
+                (username, password_hash, role, is_active)
+            VALUES (?, ?, 'admin', 1)
+            """,
+            (username, password_hash)
+        )
+        conn.commit()
+
+        logging.info("Initial admin account created successfully.")
+
+    except sqlite3.Error:
+        conn.rollback()
+        raise
+
+with app.app_context():
+    bootstrap_admin()
+
 def get_client_ip():
     return request.remote_addr or "unknown"
 
