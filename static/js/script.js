@@ -181,6 +181,7 @@ sidebarLinks.forEach(function (link) {
 document.addEventListener("DOMContentLoaded", function () {
     const valueCanvas = document.getElementById("inventoryValueChart");
     const distributionCanvas = document.getElementById("stockDistributionChart");
+    const movementCanvas = document.getElementById("stockMovementChart");
 
     // Stop if the chart containers are not on this page
     if (!valueCanvas || !distributionCanvas) {
@@ -260,4 +261,60 @@ document.addEventListener("DOMContentLoaded", function () {
             }
         }
     });
+
+    // Stock Movement Chart (Admin only)
+    if (movementCanvas) {
+        const movementDataElement = document.getElementById(
+            "stock-movement-chart-data"
+        );
+
+        if (movementDataElement) {
+            const movementData = JSON.parse(
+                movementDataElement.textContent
+            );
+
+            new Chart(movementCanvas, {
+                type: "line",
+                data: {
+                    labels: movementData.map(item => item.label),
+                    datasets: [
+                        {
+                            label: "Stock In",
+                            data: movementData.map(item => item.stock_in),
+                            borderColor: "#14b8a6",
+                            backgroundColor: "rgba(20, 184, 166, 0.1)",
+                            tension: 0.3,
+                            fill: true
+                        },
+                        {
+                            label: "Stock Out",
+                            data: movementData.map(item => item.stock_out),
+                            borderColor: "#ef4444",
+                            backgroundColor: "rgba(239, 68, 68, 0.1)",
+                            tension: 0.3,
+                            fill: true
+                        }
+                    ]
+                },
+                options: {
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    plugins: {
+                        legend: {
+                            position: "bottom"
+                        }
+                    },
+                    scales: {
+                        y: {
+                            beginAtZero: true,
+                            title: {
+                                display: true,
+                                text: "Quantity (Units)"
+                            }
+                        }
+                    }
+                }
+            });
+        }
+    }
 });

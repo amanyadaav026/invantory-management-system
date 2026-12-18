@@ -2716,3 +2716,91 @@ def test_dashboard_pagination(client):
     assert data["total_pages"] == 2
     assert "Pagination Product 1" in data["rows_html"]
     assert "Pagination Product 2" not in data["rows_html"]
+
+
+def test_admin_dashboard_stock_movement_analytics(client):
+    import json
+    import re
+    from app import create_user, get_db
+
+    with client.application.app_context():
+        assert create_user("movement_admin", "MovementPassword123!")
+
+        conn = get_db()
+        conn.execute(
+            "UPDATE users SET role = 'admin' WHERE username = ?",
+            ("movement_admin",)
+        )
+
+        conn.execute("""
+            INSERT INTO stock_movements
+            (product_id, original_product_id, product_name, action,
+             quantity_change, previous_quantity, new_quantity, created_at)
+            VALUES (NULL, 999, 'Test Product', 'Stock In', 15, 10, 25, DATE('now') || ' 10:00:00')
+        """)
+
+        conn.execute("""
+            INSERT INTO stock_movements
+            (product_id, original_product_id, product_name, action,
+             quantity_change, previous_quantity, new_quantity, created_at)
+            VALUES (NULL, 999, 'Test Product', 'Stock Out', 4, 25, 21, DATE('now') || ' 11:00:00')
+        """)
+
+        conn.execute("""
+            INSERT INTO stock_movements
+            (product_id, original_product_id, product_name, action,
+             quantity_change, previous_quantity, new_quantity, created_at)
+            VALUES (NULL, 999, 'Test Product', 'Edit', 100, 21, 121, DATE('now') || ' 12:00:00')
+        """)
+
+        conn.commit()
+
+    client.post(
+        "/login",
+        data={
+            "username": "movement_admin",
+            "password": "MovementPassword123!"
+        }
+    )
+
+    response = client.get("/")
+    assert response.status_code == 200
+
+    html = response.get_data(as_text=True)
+    match = re.search(
+        r'<script type="application/json" id="stock-movement-chart-data">\s*(.*?)\s*</script>',
+        html,
+        re.DOTALL
+    )
+
+    assert match is not None
+
+    movement_data = json.loads(match.group(1))
+    today_data = next(
+        item for item in movement_data
+        if item["date"] == __import__("datetime").datetime.utcnow().date().isoformat()
+    )
+
+    assert len(movement_data) == 7
+    assert today_data["stock_in"] == 15
+    assert today_data["stock_out"] == 4
+
+
+def test_staff_dashboard_does_not_receive_stock_movement_analytics(client):
+    from app import create_user
+
+    with client.application.app_context():
+        assert create_user("movement_staff", "MovementPassword123!")
+
+    client.post(
+        "/login",
+        data={
+            "username": "movement_staff",
+            "password": "MovementPassword123!"
+        }
+    )
+
+    response = client.get("/")
+    assert response.status_code == 200
+    assert b"stock-movement-chart-data" not in response.data
+    assert b"Stock Movement (Last 7 Days)" not in response.data

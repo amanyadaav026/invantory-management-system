@@ -3,7 +3,7 @@ from flask_wtf.csrf import CSRFProtect
 from dotenv import load_dotenv
 from werkzeug.security import generate_password_hash, check_password_hash
 from functools import wraps
-from datetime import datetime
+from datetime import datetime, timedelta
 import sqlite3
 import csv
 import io
@@ -1048,6 +1048,45 @@ def home():
         ORDER BY inventory_value DESC
     """).fetchall()
 
+    # Stock movement analytics (Admin only, last 7 days)
+    stock_movement_analytics = []
+
+    if session.get("role") == "admin":
+        movement_rows = conn.execute("""
+            SELECT
+                DATE(created_at) AS movement_date,
+                SUM(
+                    CASE WHEN action = 'Stock In'
+                    THEN quantity_change ELSE 0 END
+                ) AS stock_in,
+                SUM(
+                    CASE WHEN action = 'Stock Out'
+                    THEN quantity_change ELSE 0 END
+                ) AS stock_out
+            FROM stock_movements
+            WHERE action IN ('Stock In', 'Stock Out')
+              AND DATE(created_at) >= DATE('now', '-6 days')
+              AND DATE(created_at) <= DATE('now')
+            GROUP BY DATE(created_at)
+        """).fetchall()
+
+        movement_by_date = {
+            row["movement_date"]: row
+            for row in movement_rows
+        }
+
+        for days_ago in range(6, -1, -1):
+            movement_date = datetime.utcnow().date() - timedelta(days=days_ago)
+            date_key = movement_date.isoformat()
+            movement = movement_by_date.get(date_key)
+
+            stock_movement_analytics.append({
+                "date": date_key,
+                "label": movement_date.strftime("%d %b"),
+                "stock_in": movement["stock_in"] if movement else 0,
+                "stock_out": movement["stock_out"] if movement else 0
+            })
+
     return render_template(
         "index.html",
         products=products,
@@ -1064,7 +1103,8 @@ def home():
         total_inventory_value=total_inventory_value,
         low_stock_products=low_stock_products,
         out_of_stock_products=out_of_stock_products,
-        category_analytics=category_analytics
+        category_analytics=category_analytics,
+        stock_movement_analytics=stock_movement_analytics
     )
 
 def safe_csv_cell(value):
