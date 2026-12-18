@@ -37,7 +37,7 @@
                 </div>
 
                 <strong class="history-stat-value">
-                    {{ movements|length }}
+                    {{ total_movements }}
                 </strong>
 
                 <span class="history-stat-note">
@@ -52,7 +52,7 @@
                 </div>
 
                 <strong class="history-stat-value">
-                    {{ movements|selectattr("action", "equalto", "Stock In")|list|length }}
+                    {{ stock_in_count }}
                 </strong>
 
                 <span class="history-stat-note">
@@ -67,7 +67,7 @@
                 </div>
 
                 <strong class="history-stat-value">
-                    {{ movements|selectattr("action", "equalto", "Stock Out")|list|length }}
+                    {{ stock_out_count }}
                 </strong>
 
                 <span class="history-stat-note">
@@ -89,6 +89,65 @@
                     {{ movements|length }} records
                 </span>
             </div>
+
+            <!-- Search and Filter Controls -->
+            <form
+                class="history-filters"
+                method="GET"
+                action="{{ url_for('stock_history') }}"
+            >
+
+                <div class="history-search">
+                    <label for="history-search">Search Product</label>
+                    <input
+                        type="search"
+                        id="history-search"
+                        name="search"
+                        placeholder="Enter product name..."
+                        value="{{ search }}"
+                    >
+                </div>
+
+                <div class="history-action-filter">
+                    <label for="history-action">Movement Type</label>
+                    <select id="history-action" name="action">
+                        <option value="">All Movements</option>
+
+                        <option
+                            value="Stock In"
+                            {% if selected_action == "Stock In" %}selected{% endif %}
+                        >
+                            Stock In
+                        </option>
+
+                        <option
+                            value="Stock Out"
+                            {% if selected_action == "Stock Out" %}selected{% endif %}
+                        >
+                            Stock Out
+                        </option>
+
+                        <option
+                            value="Edit"
+                            {% if selected_action == "Edit" %}selected{% endif %}
+                        >
+                            Edit
+                        </option>
+                    </select>
+                </div>
+
+                <button type="submit" class="history-filter-button">
+                    Apply Filters
+                </button>
+
+                <a
+                    href="{{ url_for('stock_history') }}"
+                    class="history-reset-button"
+                >
+                    Reset
+                </a>
+
+            </form>
 
             {% if movements %}
                 <div class="history-table-wrap">
@@ -166,18 +225,88 @@
                 <div class="history-empty">
                     <div class="history-empty-icon" aria-hidden="true">↔</div>
 
-                    <h3>No stock movements yet</h3>
+                    <h3>No matching stock movements</h3>
 
                     <p>
-                        Stock In, Stock Out, or quantity edits will appear here.
+                        {% if search or selected_action %}
+                            No records match your current search or filter.
+                        {% else %}
+                            Stock In, Stock Out, or quantity edits will appear here.
+                        {% endif %}
                     </p>
 
-                    <a class="history-back" href="{{ url_for('home') }}">
-                        Go to Dashboard
-                    </a>
+                    {% if search or selected_action %}
+                        <a
+                            class="history-back"
+                            href="{{ url_for('stock_history') }}"
+                        >
+                            Clear Filters
+                        </a>
+                    {% else %}
+                        <a class="history-back" href="{{ url_for('home') }}">
+                            Go to Dashboard
+                        </a>
+                    {% endif %}
                 </div>
             {% endif %}
 
+            {% if total_pages > 1 %}
+
+                <div class="history-pagination">
+
+                    <div class="pagination-info">
+                        Showing
+                        {{ (page - 1) * 10 + 1 }}
+                        –
+                        {{ (page - 1) * 10 + movements|length }}
+                        of {{ total_movements }} movements
+                    </div>
+
+                    <div class="pagination-controls">
+
+                        {% if page > 1 %}
+                            <a
+                                href="{{ url_for(
+                                    'stock_history',
+                                    search=search,
+                                    action=selected_action,
+                                    page=page - 1
+                                ) }}"
+                                class="pagination-button"
+                            >
+                                ← Previous
+                            </a>
+                        {% else %}
+                            <span class="pagination-button disabled">
+                                ← Previous
+                            </span>
+                        {% endif %}
+
+                        <span class="pagination-current">
+                            Page {{ page }} of {{ total_pages }}
+                        </span>
+
+                        {% if page < total_pages %}
+                            <a
+                                href="{{ url_for(
+                                    'stock_history',
+                                    search=search,
+                                    action=selected_action,
+                                    page=page + 1
+                                ) }}"
+                                class="pagination-button"
+                            >
+                                Next →
+                            </a>
+                        {% else %}
+                            <span class="pagination-button disabled">
+                                Next →
+                            </span>
+                        {% endif %}
+
+                    </div>
+                </div>
+            {% endif %}
         </section>
 
         <footer class="history-footer">

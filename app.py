@@ -1958,14 +1958,75 @@ def update_stock(product_id):
 def stock_history():
     conn = get_db()
 
-    movements = conn.execute("""
-        SELECT product_id, product_name, action, quantity_change,
-               previous_quantity, new_quantity, created_at
-        FROM stock_movements
-        ORDER BY id DESC
-    """).fetchall()
+    search = request.args.get("search", "").strip()
+    action = request.args.get("action", "").strip()
 
-    return render_template("stock_history.html", movements=movements)
+    page = request.args.get("page", 1, type=int)
+    page = max(page, 1)
+
+    per_page = 10
+
+    query = """
+        FROM stock_movements
+        WHERE 1 = 1
+    """
+
+    params = []
+
+    if search:
+        query += " AND product_name LIKE ?"
+        params.append(f"%{search}%")
+
+    if action in ("Stock In", "Stock Out", "Edit"):
+        query += " AND action = ?"
+        params.append(action)
+
+    total_movements = conn.execute(
+        "SELECT COUNT(*) " + query,
+        params
+    ).fetchone()[0]
+
+    movement_summary = conn.execute(
+        """
+        SELECT
+            SUM(CASE WHEN action = 'Stock In' THEN 1 ELSE 0 END) AS stock_in,
+            SUM(CASE WHEN action = 'Stock Out' THEN 1 ELSE 0 END) AS stock_out
+        """ + query,
+        params
+    ).fetchone()
+
+    total_pages = max(
+        1,
+        (total_movements + per_page - 1) // per_page
+    )
+
+    page = min(page, total_pages)
+
+    offset = (page - 1) * per_page
+
+    movements = conn.execute(
+        """
+        SELECT original_product_id, product_name, action,
+               quantity_change, previous_quantity,
+               new_quantity, created_at
+        """ + query + """
+        ORDER BY id DESC
+        LIMIT ? OFFSET ?
+        """,
+        params + [per_page, offset]
+    ).fetchall()
+
+    return render_template(
+        "stock_history.html",
+        movements=movements,
+        search=search,
+        selected_action=action,
+        page=page,
+        total_pages=total_pages,
+        total_movements=total_movements,
+        stock_in_count=movement_summary["stock_in"] or 0,
+        stock_out_count=movement_summary["stock_out"] or 0
+    )
 
 @app.route("/product/<int:product_id>")
 @login_required

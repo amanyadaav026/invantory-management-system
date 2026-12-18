@@ -2804,3 +2804,208 @@ def test_staff_dashboard_does_not_receive_stock_movement_analytics(client):
     assert response.status_code == 200
     assert b"stock-movement-chart-data" not in response.data
     assert b"Stock Movement (Last 7 Days)" not in response.data
+
+
+def test_stock_history_displays_movement_details(client):
+    from app import create_user, get_db
+
+    with client.application.app_context():
+        assert create_user("history_admin", "HistoryPassword123!")
+
+        conn = get_db()
+        conn.execute(
+            "UPDATE users SET role = 'admin' WHERE username = ?",
+            ("history_admin",)
+        )
+
+        conn.execute("""
+            INSERT INTO stock_movements
+            (product_id, original_product_id, product_name, action,
+             quantity_change, previous_quantity, new_quantity)
+            VALUES (NULL, 999, 'History Test Product', 'Stock In', 10, 20, 30)
+        """)
+
+        conn.commit()
+
+    client.post(
+        "/login",
+        data={
+            "username": "history_admin",
+            "password": "HistoryPassword123!"
+        }
+    )
+
+    response = client.get("/stock-history")
+
+    assert response.status_code == 200
+
+    html = response.get_data(as_text=True)
+
+    assert "History Test Product" in html
+    assert "Stock In" in html
+    assert "20" in html
+    assert "30" in html
+    assert "Product ID: 999" in html
+
+
+def test_stock_history_filters_movements(client):
+    from app import create_user, get_db
+
+    with client.application.app_context():
+        assert create_user("filter_admin", "FilterPassword123!")
+
+        conn = get_db()
+        conn.execute(
+            "UPDATE users SET role = 'admin' WHERE username = ?",
+            ("filter_admin",)
+        )
+
+        # Create products first to satisfy foreign key constraints.
+        products = []
+
+        for name in ("Laptop", "Mouse", "Keyboard"):
+            cursor = conn.execute(
+                """
+                INSERT INTO products (name, quantity, price, category)
+                VALUES (?, ?, ?, ?)
+                """,
+                (name, 10, 100, "Electronics")
+            )
+            products.append(cursor.lastrowid)
+
+        movements = [
+            (products[0], "Laptop", "Stock In", 10, 20, 30),
+            (products[1], "Mouse", "Stock Out", 5, 15, 10),
+            (products[2], "Keyboard", "Edit", 2, 8, 10),
+        ]
+
+        for product_id, name, action, change, previous, new in movements:
+            conn.execute("""
+                INSERT INTO stock_movements
+                (product_id, original_product_id, product_name, action,
+                 quantity_change, previous_quantity, new_quantity)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+            """, (
+                product_id, product_id, name, action,
+                change, previous, new
+            ))
+
+        conn.commit()
+
+    client.post("/login", data={
+        "username": "filter_admin",
+        "password": "FilterPassword123!"
+    })
+
+    # Search by product name
+    response = client.get("/stock-history?search=Laptop")
+    html = response.get_data(as_text=True)
+
+    assert response.status_code == 200
+    assert "Laptop" in html
+    assert "Mouse" not in html
+    assert "Keyboard" not in html
+
+    # Filter by movement type
+    response = client.get("/stock-history?action=Stock Out")
+    html = response.get_data(as_text=True)
+
+    assert response.status_code == 200
+    assert "Mouse" in html
+    assert "Laptop" not in html
+    assert "Keyboard" not in html
+
+    # Combine search and movement type
+    response = client.get(
+        "/stock-history?search=Keyboard&action=Edit"
+    )
+    html = response.get_data(as_text=True)
+
+    assert response.status_code == 200
+    assert "Keyboard" in html
+    assert "Laptop" not in html
+    assert "Mouse" not in html
+
+
+def test_stock_history_pagination(client):
+    from app import create_user, get_db
+
+    with client.application.app_context():
+        assert create_user("pagination_admin", "PaginationPassword123!")
+
+        conn = get_db()
+        conn.execute(
+            "UPDATE users SET role = 'admin' WHERE username = ?",
+            ("pagination_admin",)
+        )
+
+        cursor = conn.execute(
+            """
+            INSERT INTO products (name, quantity, price, category)
+            VALUES (?, ?, ?, ?)
+            """,
+            ("Pagination Product", 100, 500, "Electronics")
+        )
+        product_id = cursor.lastrowid
+
+        for i in range(25):
+            conn.execute(
+                """
+                INSERT INTO stock_movements
+                (product_id, original_product_id, product_name, action,
+                 quantity_change, previous_quantity, new_quantity)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    product_id,
+                    product_id,
+                    f"Pagination Product {i + 1}",
+                    "Stock In",
+                    5,
+                    10,
+                    15
+                )
+            )
+
+        conn.commit()
+
+    client.post("/login", data={
+        "username": "pagination_admin",
+        "password": "PaginationPassword123!"
+    })
+
+    # First page
+    response = client.get("/stock-history")
+    html = response.get_data(as_text=True)
+
+    assert response.status_code == 200
+    assert "Page 1 of 3" in html
+    assert "Pagination Product 25" in html
+    assert "Pagination Product 16" in html
+    assert "Pagination Product 15" not in html
+
+    # Second page
+    response = client.get("/stock-history?page=2")
+    html = response.get_data(as_text=True)
+
+    assert response.status_code == 200
+    assert "Page 2 of 3" in html
+    assert "Pagination Product 15" in html
+    assert "Pagination Product 6" in html
+    assert "Pagination Product 5" not in html
+
+    # Third page
+    response = client.get("/stock-history?page=3")
+    html = response.get_data(as_text=True)
+
+    assert response.status_code == 200
+    assert "Page 3 of 3" in html
+    assert "Pagination Product 5" in html
+    assert "Pagination Product 1" in html
+
+    # Invalid page should be safely handled
+    response = client.get("/stock-history?page=999")
+    html = response.get_data(as_text=True)
+
+    assert response.status_code == 200
+    assert "Page 3 of 3" in html

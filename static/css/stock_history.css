@@ -474,3 +474,200 @@ body {
         animation-iteration-count: 1 !important;
     }
 }
+
+
+/* ========================================
+   Search and Filter Controls
+   ======================================== */
+
+.history-filters {
+    display: flex;
+    align-items: flex-end;
+    flex-wrap: wrap;
+    gap: 14px;
+    padding: 20px 24px;
+    border-bottom: 1px solid var(--history-border);
+    background: #ffffff;
+}
+
+.history-search,
+.history-action-filter {
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+}
+
+.history-search {
+    flex: 1;
+    min-width: 220px;
+}
+
+.history-action-filter {
+    width: 190px;
+}
+
+.history-filters label {
+    color: var(--history-text);
+    font-size: 12px;
+    font-weight: 650;
+}
+
+.history-filters input,
+.history-filters select {
+    width: 100%;
+    min-height: 42px;
+    padding: 10px 12px;
+    border: 1px solid var(--history-border);
+    border-radius: 8px;
+    background: #ffffff;
+    color: var(--history-text);
+    font-family: inherit;
+    font-size: 13px;
+    outline: none;
+    transition: border-color 0.2s ease, box-shadow 0.2s ease;
+}
+
+.history-filters input:focus,
+.history-filters select:focus {
+    border-color: var(--history-primary);
+    box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.12);
+}
+
+.history-filter-button,
+.history-reset-button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 42px;
+    padding: 10px 16px;
+    border-radius: 8px;
+    font-family: inherit;
+    font-size: 13px;
+    font-weight: 650;
+    text-decoration: none;
+    cursor: pointer;
+    transition: background 0.2s ease, transform 0.2s ease;
+}
+
+.history-filter-button {
+    border: 1px solid var(--history-primary);
+    background: var(--history-primary);
+    color: #ffffff;
+}
+
+.history-filter-button:hover {
+    background: var(--history-primary-hover);
+}
+
+.history-reset-button {
+    border: 1px solid var(--history-border);
+    background: #f8fafc;
+    color: #475569;
+}
+
+.history-reset-button:hover {
+    background: #f1f5f9;
+}
+
+.history-filter-button:focus-visible,
+.history-reset-button:focus-visible {
+    outline: 3px solid #bfdbfe;
+    outline-offset: 3px;
+}
+
+/* Responsive filters */
+
+@media (max-width: 600px) {
+    .history-filters {
+        padding: 18px;
+        align-items: stretch;
+    }
+
+    .history-search,
+    .history-action-filter {
+        width: 100%;
+        min-width: 100%;
+    }
+
+    .history-filter-button,
+    .history-reset-button {
+        flex: 1;
+    }
+}
+
+/* ========================================
+   Stock History Pagination
+   ======================================== */
+
+.history-pagination {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 16px;
+    padding: 18px 24px;
+    border-top: 1px solid var(--history-border);
+    background: var(--history-surface);
+}
+
+.pagination-info {
+    color: var(--history-muted);
+    font-size: 13px;
+}
+
+.pagination-controls {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+}
+
+.pagination-button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 36px;
+    padding: 8px 13px;
+    border: 1px solid var(--history-border);
+    border-radius: 7px;
+    background: #ffffff;
+    color: var(--history-text);
+    font-size: 13px;
+    font-weight: 600;
+    text-decoration: none;
+    transition: background 0.2s ease, border-color 0.2s ease;
+}
+
+a.pagination-button:hover {
+    background: #f1f5f9;
+    border-color: var(--history-primary);
+}
+
+.pagination-button.disabled {
+    color: var(--history-subtle);
+    background: #f8fafc;
+    cursor: not-allowed;
+    opacity: 0.65;
+}
+
+.pagination-current {
+    color: var(--history-text);
+    font-size: 13px;
+    font-weight: 600;
+    white-space: nowrap;
+}
+
+@media (max-width: 600px) {
+    .history-pagination {
+        flex-direction: column;
+        align-items: stretch;
+        padding: 18px;
+    }
+
+    .pagination-controls {
+        justify-content: space-between;
+    }
+
+    .pagination-button {
+        flex: 1;
+    }
+}
