@@ -3186,3 +3186,205 @@ def test_stock_history_csv_export_requires_login(client):
 
     assert response.status_code == 302
     assert "/login" in response.headers["Location"]
+
+def login_as_supplier_admin(client):
+    from app import create_user, get_db
+
+    with client.application.app_context():
+        assert create_user("supplier_admin", "AdminPassword123!")
+
+        conn = get_db()
+        conn.execute(
+            "UPDATE users SET role = 'admin' WHERE username = ?",
+            ("supplier_admin",)
+        )
+        conn.commit()
+
+    response = client.post(
+        "/login",
+        data={
+            "username": "supplier_admin",
+            "password": "AdminPassword123!"
+        }
+    )
+
+    assert response.status_code == 302
+
+def test_admin_can_open_supplier_management(client):
+    login_as_supplier_admin(client)
+
+    response = client.get("/suppliers")
+
+    assert response.status_code == 200
+    assert b"Supplier Management" in response.data
+
+
+def test_admin_can_create_supplier(client):
+    login_as_supplier_admin(client)
+
+    from app import get_db
+
+    response = client.post(
+        "/suppliers",
+        data={
+            "name": "ABC Traders",
+            "contact_person": "Rahul",
+            "phone": "9876543210",
+            "email": "abc@example.com",
+            "gst_number": "GST12345",
+            "address": "Moradabad",
+            "notes": "Regular supplier"
+        }
+    )
+
+    assert response.status_code == 302
+    assert "/suppliers" in response.location
+
+    with client.application.app_context():
+        conn = get_db()
+        supplier = conn.execute(
+            "SELECT * FROM suppliers WHERE name = ?",
+            ("ABC Traders",)
+        ).fetchone()
+
+        assert supplier is not None
+        assert supplier["contact_person"] == "Rahul"
+        assert supplier["is_active"] == 1
+
+
+def test_supplier_name_is_required(client):
+    login_as_supplier_admin(client)
+
+    from app import get_db
+
+    response = client.post(
+        "/suppliers",
+        data={"name": ""}
+    )
+
+    assert response.status_code == 302
+
+    with client.application.app_context():
+        conn = get_db()
+        count = conn.execute(
+            "SELECT COUNT(*) FROM suppliers"
+        ).fetchone()[0]
+
+        assert count == 0
+
+
+def test_admin_can_search_suppliers(client):
+    login_as_supplier_admin(client)
+
+    from app import get_db
+
+    client.post(
+        "/suppliers",
+        data={
+            "name": "SearchTest Traders",
+            "phone": "9876543210"
+        }
+    )
+
+    response = client.get("/suppliers?search=SearchTest")
+
+    assert response.status_code == 200
+    assert b"SearchTest Traders" in response.data
+
+
+def test_admin_can_edit_supplier(client):
+    login_as_supplier_admin(client)
+
+    from app import get_db
+
+    with client.application.app_context():
+        conn = get_db()
+        cursor = conn.execute(
+            "INSERT INTO suppliers (name) VALUES (?)",
+            ("Old Supplier",)
+        )
+        supplier_id = cursor.lastrowid
+        conn.commit()
+
+    response = client.post(
+        f"/suppliers/edit/{supplier_id}",
+        data={
+            "name": "Updated Supplier",
+            "contact_person": "Amit",
+            "phone": "9999999999",
+            "email": "updated@example.com",
+            "gst_number": "GST999",
+            "address": "Delhi",
+            "notes": "Updated details"
+        }
+    )
+
+    assert response.status_code == 302
+
+    with client.application.app_context():
+        conn = get_db()
+        supplier = conn.execute(
+            "SELECT * FROM suppliers WHERE id = ?",
+            (supplier_id,)
+        ).fetchone()
+
+        assert supplier["name"] == "Updated Supplier"
+        assert supplier["phone"] == "9999999999"
+
+
+def test_admin_can_toggle_supplier_status(client):
+    login_as_supplier_admin(client)
+
+    from app import get_db
+
+    with client.application.app_context():
+        conn = get_db()
+        cursor = conn.execute(
+            "INSERT INTO suppliers (name) VALUES (?)",
+            ("Status Supplier",)
+        )
+        supplier_id = cursor.lastrowid
+        conn.commit()
+
+    response = client.post(
+        f"/suppliers/toggle/{supplier_id}"
+    )
+
+    assert response.status_code == 302
+
+    with client.application.app_context():
+        conn = get_db()
+        supplier = conn.execute(
+            "SELECT is_active FROM suppliers WHERE id = ?",
+            (supplier_id,)
+        ).fetchone()
+
+        assert supplier["is_active"] == 0
+
+
+def test_staff_cannot_access_supplier_management(client):
+    from app import create_user
+
+    with client.application.app_context():
+        assert create_user("supplier_staff", "StaffPassword123!")
+
+        from app import get_db
+        conn = get_db()
+        conn.execute(
+            "UPDATE users SET role = 'staff' WHERE username = ?",
+            ("supplier_staff",)
+        )
+        conn.commit()
+
+    client.post(
+        "/login",
+        data={
+            "username": "supplier_staff",
+            "password": "StaffPassword123!"
+        }
+    )
+
+    response = client.get("/suppliers")
+
+    assert response.status_code == 302
+    assert "/" in response.location

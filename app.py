@@ -338,6 +338,29 @@ def init_db():
             ON activity_logs(user_id)
         """)
 
+        # Create suppliers table
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS suppliers (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                name TEXT NOT NULL,
+                contact_person TEXT,
+                phone TEXT,
+                email TEXT,
+                address TEXT,
+                gst_number TEXT,
+                notes TEXT,
+                is_active INTEGER NOT NULL DEFAULT 1
+                    CHECK (is_active IN (0, 1)),
+                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+            )
+        """)
+
+        conn.execute("""
+            CREATE INDEX IF NOT EXISTS idx_suppliers_name
+            ON suppliers(name)
+        """)
+
         conn.commit()
 
     except sqlite3.Error:
@@ -736,6 +759,213 @@ def user_management():
         "user_management.html",
         users=users
     )
+
+@app.route("/suppliers", methods=["GET", "POST"])
+@admin_required
+def supplier_management():
+    conn = get_db()
+
+    if request.method == "POST":
+        name = request.form.get("name", "").strip()
+        contact_person = request.form.get("contact_person", "").strip()
+        phone = request.form.get("phone", "").strip()
+        email = request.form.get("email", "").strip()
+        address = request.form.get("address", "").strip()
+        gst_number = request.form.get("gst_number", "").strip().upper()
+        notes = request.form.get("notes", "").strip()
+
+        if not name or len(name) > 100:
+            flash("Supplier name is required and must not exceed 100 characters.", "error")
+
+        elif len(contact_person) > 100:
+            flash("Contact person name is too long.", "error")
+
+        elif len(phone) > 20:
+            flash("Phone number must not exceed 20 characters.", "error")
+
+        elif len(email) > 120:
+            flash("Email must not exceed 120 characters.", "error")
+
+        elif len(address) > 500:
+            flash("Address must not exceed 500 characters.", "error")
+
+        elif len(gst_number) > 20:
+            flash("GST number must not exceed 20 characters.", "error")
+
+        elif len(notes) > 1000:
+            flash("Notes must not exceed 1000 characters.", "error")
+
+        else:
+            try:
+                conn.execute(
+                    """
+                    INSERT INTO suppliers (
+                        name, contact_person, phone, email,
+                        address, gst_number, notes
+                    )
+                    VALUES (?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        name, contact_person, phone, email,
+                        address, gst_number, notes
+                    )
+                )
+
+                log_activity(
+                    conn,
+                    "Supplier Created",
+                    f"Created supplier: {name}"
+                )
+                conn.commit()
+                flash("Supplier created successfully.", "success")
+
+            except sqlite3.Error:
+                conn.rollback()
+                app.logger.exception("Supplier creation failed.")
+                flash("Unable to create supplier. Please try again.", "error")
+
+        return redirect(url_for("supplier_management"))
+
+    search = request.args.get("search", "").strip()[:100]
+
+    suppliers = conn.execute(
+        """
+        SELECT *
+        FROM suppliers
+        WHERE name LIKE ?
+           OR contact_person LIKE ?
+           OR phone LIKE ?
+           OR gst_number LIKE ?
+        ORDER BY is_active DESC, name COLLATE NOCASE
+        """,
+        tuple([f"%{search}%"] * 4)
+    ).fetchall()
+
+    return render_template(
+        "suppliers.html",
+        suppliers=suppliers,
+        search=search
+    )
+
+@app.route("/suppliers/edit/<int:supplier_id>", methods=["POST"])
+@admin_required
+def edit_supplier(supplier_id):
+    conn = get_db()
+
+    name = request.form.get("name", "").strip()
+    contact_person = request.form.get("contact_person", "").strip()
+    phone = request.form.get("phone", "").strip()
+    email = request.form.get("email", "").strip()
+    address = request.form.get("address", "").strip()
+    gst_number = request.form.get("gst_number", "").strip().upper()
+    notes = request.form.get("notes", "").strip()
+
+    if (
+        not name
+        or len(name) > 100
+        or len(contact_person) > 100
+        or len(phone) > 20
+        or len(email) > 120
+        or len(address) > 500
+        or len(gst_number) > 20
+        or len(notes) > 1000
+    ):
+        flash("Invalid supplier details. Please check the fields.", "error")
+        return redirect(url_for("supplier_management"))
+
+    try:
+        supplier = conn.execute(
+            "SELECT id FROM suppliers WHERE id = ?",
+            (supplier_id,)
+        ).fetchone()
+
+        if supplier is None:
+            flash("Supplier not found.", "error")
+            return redirect(url_for("supplier_management"))
+
+        conn.execute(
+            """
+            UPDATE suppliers
+            SET name = ?,
+                contact_person = ?,
+                phone = ?,
+                email = ?,
+                address = ?,
+                gst_number = ?,
+                notes = ?,
+                updated_at = CURRENT_TIMESTAMP
+            WHERE id = ?
+            """,
+            (
+                name, contact_person, phone, email,
+                address, gst_number, notes, supplier_id
+            )
+        )
+
+        log_activity(
+            conn,
+            "Supplier Updated",
+            f"Updated supplier: {name}"
+        )
+        conn.commit()
+        flash("Supplier updated successfully.", "success")
+
+    except sqlite3.Error:
+        conn.rollback()
+        app.logger.exception("Supplier update failed.")
+        flash("Unable to update supplier.", "error")
+
+    return redirect(url_for("supplier_management"))
+
+@app.route("/suppliers/toggle/<int:supplier_id>", methods=["POST"])
+@admin_required
+def toggle_supplier_status(supplier_id):
+    conn = get_db()
+
+    try:
+        supplier = conn.execute(
+            "SELECT name, is_active FROM suppliers WHERE id = ?",
+            (supplier_id,)
+        ).fetchone()
+
+        if supplier is None:
+            flash("Supplier not found.", "error")
+            return redirect(url_for("supplier_management"))
+
+        new_status = 0 if supplier["is_active"] else 1
+
+        conn.execute(
+            """
+            UPDATE suppliers
+            SET is_active = ?,
+                updated_at = CURRENT_TIMESTAMP
+            WHERE id = ?
+            """,
+            (new_status, supplier_id)
+        )
+
+        action = "Supplier Activated" if new_status else "Supplier Deactivated"
+
+        log_activity(
+            conn,
+            action,
+            f"{action}: {supplier['name']}"
+        )
+
+        conn.commit()
+        flash(
+            "Supplier activated successfully."
+            if new_status
+            else "Supplier deactivated successfully.",
+            "success"
+        )
+
+    except sqlite3.Error:
+        conn.rollback()
+        app.logger.exception("Supplier status update failed.")
+        flash("Unable to update supplier status.", "error")
+
+    return redirect(url_for("supplier_management"))
 
 @app.route("/activity-log")
 @admin_required
@@ -1399,7 +1629,12 @@ REQUIRED_BACKUP_TABLES = {
     "login_attempts": {
         "username", "ip_address", "failed_attempts",
         "locked_until"
-    }
+    },
+    "suppliers": {
+        "id", "name", "contact_person", "phone",
+        "email", "address", "gst_number", "notes",
+        "is_active", "created_at", "updated_at"
+    },
 }
 
 def validate_backup_database(database_path):
