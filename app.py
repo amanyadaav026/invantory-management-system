@@ -1961,6 +1961,27 @@ def stock_history():
     search = request.args.get("search", "").strip()
     action = request.args.get("action", "").strip()
 
+    start_date = request.args.get("start_date", "").strip()
+    end_date = request.args.get("end_date", "").strip()
+
+    # Validate date inputs.
+    try:
+        if start_date:
+            datetime.strptime(start_date, "%Y-%m-%d")
+    except ValueError:
+        start_date = ""
+
+    try:
+        if end_date:
+            datetime.strptime(end_date, "%Y-%m-%d")
+    except ValueError:
+        end_date = ""
+
+    # Ignore invalid date ranges.
+    if start_date and end_date and start_date > end_date:
+        start_date = ""
+        end_date = ""
+
     page = request.args.get("page", 1, type=int)
     page = max(page, 1)
 
@@ -1980,6 +2001,14 @@ def stock_history():
     if action in ("Stock In", "Stock Out", "Edit"):
         query += " AND action = ?"
         params.append(action)
+
+    if start_date:
+        query += " AND DATE(created_at) >= DATE(?)"
+        params.append(start_date)
+
+    if end_date:
+        query += " AND DATE(created_at) <= DATE(?)"
+        params.append(end_date)
 
     total_movements = conn.execute(
         "SELECT COUNT(*) " + query,
@@ -2021,6 +2050,8 @@ def stock_history():
         movements=movements,
         search=search,
         selected_action=action,
+        start_date=start_date,
+        end_date=end_date,
         page=page,
         total_pages=total_pages,
         total_movements=total_movements,

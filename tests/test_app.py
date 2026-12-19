@@ -2926,6 +2926,84 @@ def test_stock_history_filters_movements(client):
     assert "Laptop" not in html
     assert "Mouse" not in html
 
+def test_stock_history_filters_by_date_range(client):
+    from app import create_user, get_db
+
+    with client.application.app_context():
+        assert create_user("date_admin", "DatePassword123!")
+
+        conn = get_db()
+        conn.execute(
+            "UPDATE users SET role = 'admin' WHERE username = ?",
+            ("date_admin",)
+        )
+
+        products = {}
+
+        for name in ("Old Product", "Start Product", "End Product", "Future Product"):
+            cursor = conn.execute(
+                """
+                INSERT INTO products (name, quantity, price, category)
+                VALUES (?, ?, ?, ?)
+                """,
+                (name, 10, 100, "Electronics")
+            )
+            products[name] = cursor.lastrowid
+
+        movements = [
+            ("Old Product", "Stock In", "2026-12-01 10:00:00"),
+            ("Start Product", "Stock In", "2026-12-10 09:00:00"),
+            ("End Product", "Stock Out", "2026-12-20 18:00:00"),
+            ("Future Product", "Stock In", "2026-12-25 12:00:00"),
+        ]
+
+        for name, action, created_at in movements:
+            product_id = products[name]
+
+            conn.execute(
+                """
+                INSERT INTO stock_movements
+                (product_id, original_product_id, product_name, action,
+                 quantity_change, previous_quantity, new_quantity, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    product_id, product_id, name, action,
+                    5, 10, 15, created_at
+                )
+            )
+
+        conn.commit()
+
+    client.post("/login", data={
+        "username": "date_admin",
+        "password": "DatePassword123!"
+    })
+
+    # Inclusive date range
+    response = client.get(
+        "/stock-history?start_date=2026-12-10&end_date=2026-12-20"
+    )
+    html = response.get_data(as_text=True)
+
+    assert response.status_code == 200
+    assert "Start Product" in html
+    assert "End Product" in html
+    assert "Old Product" not in html
+    assert "Future Product" not in html
+
+    # Combine date range, search, and movement type
+    response = client.get(
+        "/stock-history?search=End&action=Stock Out"
+        "&start_date=2026-12-10&end_date=2026-12-20"
+    )
+    html = response.get_data(as_text=True)
+
+    assert response.status_code == 200
+    assert "End Product" in html
+    assert "Start Product" not in html
+    assert "Old Product" not in html
+    assert "Future Product" not in html
 
 def test_stock_history_pagination(client):
     from app import create_user, get_db
@@ -3009,3 +3087,15 @@ def test_stock_history_pagination(client):
 
     assert response.status_code == 200
     assert "Page 3 of 3" in html
+
+
+    # Date filters should be preserved in pagination links
+    response = client.get(
+        "/stock-history?start_date=2026-12-01&end_date=2026-12-31"
+    )
+    html = response.get_data(as_text=True)
+
+    assert response.status_code == 200
+    assert "Page 1 of 3" in html
+    assert "start_date=2026-12-01" in html
+    assert "end_date=2026-12-31" in html

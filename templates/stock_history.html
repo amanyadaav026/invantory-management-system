@@ -136,6 +136,26 @@
                     </select>
                 </div>
 
+                <div class="history-date-filter">
+                    <label for="history-start-date">Start Date</label>
+                    <input
+                        type="date"
+                        id="history-start-date"
+                        name="start_date"
+                        value="{{ start_date }}"
+                    >
+                </div>
+
+                <div class="history-date-filter">
+                    <label for="history-end-date">End Date</label>
+                    <input
+                        type="date"
+                        id="history-end-date"
+                        name="end_date"
+                        value="{{ end_date }}"
+                    >
+                </div>
+
                 <button type="submit" class="history-filter-button">
                     Apply Filters
                 </button>
@@ -228,14 +248,14 @@
                     <h3>No matching stock movements</h3>
 
                     <p>
-                        {% if search or selected_action %}
+                        {% if search or selected_action or start_date or end_date %}
                             No records match your current search or filter.
                         {% else %}
                             Stock In, Stock Out, or quantity edits will appear here.
                         {% endif %}
                     </p>
 
-                    {% if search or selected_action %}
+                    {% if search or selected_action or start_date or end_date %}
                         <a
                             class="history-back"
                             href="{{ url_for('stock_history') }}"
@@ -270,6 +290,8 @@
                                     'stock_history',
                                     search=search,
                                     action=selected_action,
+                                    start_date=start_date,
+                                    end_date=end_date,
                                     page=page - 1
                                 ) }}"
                                 class="pagination-button"
@@ -292,6 +314,8 @@
                                     'stock_history',
                                     search=search,
                                     action=selected_action,
+                                    start_date=start_date,
+                                    end_date=end_date,
                                     page=page + 1
                                 ) }}"
                                 class="pagination-button"

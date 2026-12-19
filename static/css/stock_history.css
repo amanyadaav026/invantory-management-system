@@ -491,7 +491,8 @@ body {
 }
 
 .history-search,
-.history-action-filter {
+.history-action-filter,
+.history-date-filter {
     display: flex;
     flex-direction: column;
     gap: 7px;
@@ -504,6 +505,10 @@ body {
 
 .history-action-filter {
     width: 190px;
+}
+
+.history-date-filter {
+    width: 165px;
 }
 
 .history-filters label {
@@ -584,7 +589,8 @@ body {
     }
 
     .history-search,
-    .history-action-filter {
+    .history-action-filter,
+    .history-date-filter {
         width: 100%;
         min-width: 100%;
     }
