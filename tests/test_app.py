@@ -3388,3 +3388,571 @@ def test_staff_cannot_access_supplier_management(client):
 
     assert response.status_code == 302
     assert "/" in response.location
+
+# ==========================================
+# Purchase Order Management Tests
+# ==========================================
+
+def setup_purchase_order_data(client):
+    from app import get_db
+
+    login_as_supplier_admin(client)
+
+    with client.application.app_context():
+        conn = get_db()
+
+        supplier_cursor = conn.execute(
+            "INSERT INTO suppliers (name) VALUES (?)",
+            ("PO Test Supplier",)
+        )
+        supplier_id = supplier_cursor.lastrowid
+
+        product_cursor = conn.execute(
+            """
+            INSERT INTO products (name, category, quantity, price)
+            VALUES (?, ?, ?, ?)
+            """,
+            ("PO Test Product", "Electronics", 50, 100)
+        )
+        product_id = product_cursor.lastrowid
+
+        conn.commit()
+
+    return supplier_id, product_id
+
+def test_admin_can_open_purchase_orders(client):
+    login_as_supplier_admin(client)
+
+    response = client.get("/purchase-orders")
+
+    assert response.status_code == 200
+    assert b"Purchase Orders" in response.data
+
+def test_admin_can_create_purchase_order(client):
+    supplier_id, product_id = setup_purchase_order_data(client)
+
+    response = client.post(
+        "/purchase-orders",
+        data={
+            "supplier_id": str(supplier_id),
+            "product_id": [str(product_id)],
+            "quantity": ["5"],
+            "unit_price": ["20.50"],
+            "order_date": "2026-12-19",
+            "expected_date": "2026-12-25",
+            "notes": "Test purchase order"
+        }
+    )
+
+    assert response.status_code == 302
+
+    from app import get_db
+
+    with client.application.app_context():
+        conn = get_db()
+
+        order = conn.execute(
+            "SELECT * FROM purchase_orders"
+        ).fetchone()
+
+        item = conn.execute(
+            "SELECT * FROM purchase_order_items"
+        ).fetchone()
+
+        product = conn.execute(
+            "SELECT quantity FROM products WHERE id = ?",
+            (product_id,)
+        ).fetchone()
+
+        assert order is not None
+        assert order["po_number"] == "PO-000001"
+        assert order["status"] == "Draft"
+        assert order["subtotal"] == 102.5
+        assert item["quantity"] == 5
+        assert item["received_quantity"] == 0
+
+        # Creating a PO must not increase stock.
+        assert product["quantity"] == 50
+
+def test_purchase_order_rejects_invalid_supplier(client):
+    login_as_supplier_admin(client)
+
+    response = client.post(
+        "/purchase-orders",
+        data={
+            "supplier_id": "999",
+            "product_id": ["1"],
+            "quantity": ["5"],
+            "unit_price": ["20"],
+            "order_date": "2026-12-19"
+        }
+    )
+
+    assert response.status_code == 302
+
+    from app import get_db
+
+    with client.application.app_context():
+        conn = get_db()
+
+        count = conn.execute(
+            "SELECT COUNT(*) FROM purchase_orders"
+        ).fetchone()[0]
+
+        assert count == 0
+
+def test_purchase_order_rejects_invalid_product(client):
+    supplier_id, product_id = setup_purchase_order_data(client)
+
+    response = client.post(
+        "/purchase-orders",
+        data={
+            "supplier_id": str(supplier_id),
+            "product_id": ["999"],
+            "quantity": ["5"],
+            "unit_price": ["20"],
+            "order_date": "2026-12-19"
+        }
+    )
+
+    assert response.status_code == 302
+
+    from app import get_db
+
+    with client.application.app_context():
+        conn = get_db()
+
+        count = conn.execute(
+            "SELECT COUNT(*) FROM purchase_orders"
+        ).fetchone()[0]
+
+        assert count == 0
+
+def test_purchase_order_rejects_invalid_quantity(client):
+    supplier_id, product_id = setup_purchase_order_data(client)
+
+    response = client.post(
+        "/purchase-orders",
+        data={
+            "supplier_id": str(supplier_id),
+            "product_id": [str(product_id)],
+            "quantity": ["-5"],
+            "unit_price": ["20"],
+            "order_date": "2026-12-19"
+        }
+    )
+
+    assert response.status_code == 302
+
+    from app import get_db
+
+    with client.application.app_context():
+        conn = get_db()
+
+        count = conn.execute(
+            "SELECT COUNT(*) FROM purchase_orders"
+        ).fetchone()[0]
+
+        assert count == 0
+
+def test_purchase_order_rejects_invalid_dates(client):
+    supplier_id, product_id = setup_purchase_order_data(client)
+
+    response = client.post(
+        "/purchase-orders",
+        data={
+            "supplier_id": str(supplier_id),
+            "product_id": [str(product_id)],
+            "quantity": ["5"],
+            "unit_price": ["20"],
+            "order_date": "2026-02-30"
+        }
+    )
+
+    assert response.status_code == 302
+
+    from app import get_db
+
+    with client.application.app_context():
+        conn = get_db()
+
+        count = conn.execute(
+            "SELECT COUNT(*) FROM purchase_orders"
+        ).fetchone()[0]
+
+        assert count == 0
+
+
+def test_purchase_order_rejects_expected_date_before_order_date(client):
+    supplier_id, product_id = setup_purchase_order_data(client)
+
+    response = client.post(
+        "/purchase-orders",
+        data={
+            "supplier_id": str(supplier_id),
+            "product_id": [str(product_id)],
+            "quantity": ["5"],
+            "unit_price": ["20"],
+            "order_date": "2026-12-20",
+            "expected_date": "2026-12-19"
+        }
+    )
+
+    assert response.status_code == 302
+
+    from app import get_db
+
+    with client.application.app_context():
+        conn = get_db()
+
+        count = conn.execute(
+            "SELECT COUNT(*) FROM purchase_orders"
+        ).fetchone()[0]
+
+        assert count == 0
+
+
+def test_admin_can_update_purchase_order_status(client):
+    supplier_id, product_id = setup_purchase_order_data(client)
+
+    client.post(
+        "/purchase-orders",
+        data={
+            "supplier_id": str(supplier_id),
+            "product_id": [str(product_id)],
+            "quantity": ["5"],
+            "unit_price": ["20"],
+            "order_date": "2026-12-19"
+        }
+    )
+
+    response = client.post(
+        "/purchase-orders/1/status",
+        data={"status": "Ordered"}
+    )
+
+    assert response.status_code == 302
+
+    from app import get_db
+
+    with client.application.app_context():
+        conn = get_db()
+
+        order = conn.execute(
+            "SELECT status FROM purchase_orders WHERE id = 1"
+        ).fetchone()
+
+        assert order["status"] == "Ordered"
+
+
+def test_purchase_order_rejects_invalid_status_transition(client):
+    supplier_id, product_id = setup_purchase_order_data(client)
+
+    client.post(
+        "/purchase-orders",
+        data={
+            "supplier_id": str(supplier_id),
+            "product_id": [str(product_id)],
+            "quantity": ["5"],
+            "unit_price": ["20"],
+            "order_date": "2026-12-19"
+        }
+    )
+
+    response = client.post(
+        "/purchase-orders/1/status",
+        data={"status": "Received"}
+    )
+
+    assert response.status_code == 302
+
+    from app import get_db
+
+    with client.application.app_context():
+        conn = get_db()
+
+        order = conn.execute(
+            "SELECT status FROM purchase_orders WHERE id = 1"
+        ).fetchone()
+
+        assert order["status"] == "Draft"
+
+
+def test_staff_cannot_access_purchase_orders(client):
+    from app import create_user, get_db
+
+    with client.application.app_context():
+        assert create_user("po_staff", "StaffPassword123!")
+
+        conn = get_db()
+        conn.execute(
+            "UPDATE users SET role = 'staff' WHERE username = ?",
+            ("po_staff",)
+        )
+        conn.commit()
+
+    client.post(
+        "/login",
+        data={
+            "username": "po_staff",
+            "password": "StaffPassword123!"
+        }
+    )
+
+    response = client.get("/purchase-orders")
+
+    assert response.status_code == 302
+    assert "/" in response.location
+
+# ==========================================
+# Purchase Receiving Tests
+# ==========================================
+
+def create_ordered_purchase_order(client, quantity="5"):
+    from app import get_db
+
+    supplier_id, product_id = setup_purchase_order_data(client)
+
+    client.post(
+        "/purchase-orders",
+        data={
+            "supplier_id": str(supplier_id),
+            "product_id": [str(product_id)],
+            "quantity": [quantity],
+            "unit_price": ["20.00"],
+            "order_date": "2026-12-19",
+            "expected_date": "2026-12-25",
+            "notes": "Receiving test"
+        }
+    )
+
+    client.post(
+        "/purchase-orders/1/status",
+        data={"status": "Ordered"}
+    )
+
+    with client.application.app_context():
+        conn = get_db()
+
+        item = conn.execute(
+            """
+            SELECT id
+            FROM purchase_order_items
+            WHERE purchase_order_id = 1
+            """
+        ).fetchone()
+
+        item_id = item["id"]
+
+    return product_id, item_id
+
+
+def test_admin_can_open_purchase_receiving_page(client):
+    create_ordered_purchase_order(client)
+
+    response = client.get("/purchase-orders/1/receive")
+
+    assert response.status_code == 200
+    assert b"Receive Purchase Order" in response.data
+    assert b"PO-000001" in response.data
+
+
+def test_purchase_receiving_updates_stock_and_movement(client):
+    product_id, item_id = create_ordered_purchase_order(client)
+
+    response = client.post(
+        "/purchase-orders/1/receive",
+        data={
+            "item_id": [str(item_id)],
+            "received_quantity": ["3"]
+        }
+    )
+
+    assert response.status_code == 302
+
+    from app import get_db
+
+    with client.application.app_context():
+        conn = get_db()
+
+        product = conn.execute(
+            "SELECT quantity FROM products WHERE id = ?",
+            (product_id,)
+        ).fetchone()
+
+        item = conn.execute(
+            "SELECT received_quantity FROM purchase_order_items WHERE id = ?",
+            (item_id,)
+        ).fetchone()
+
+        order = conn.execute(
+            "SELECT status FROM purchase_orders WHERE id = 1"
+        ).fetchone()
+
+        movement = conn.execute(
+            """
+            SELECT *
+            FROM stock_movements
+            WHERE action = 'Purchase Received'
+            """
+        ).fetchone()
+
+        assert product["quantity"] == 53
+        assert item["received_quantity"] == 3
+        assert order["status"] == "Partially Received"
+
+        assert movement is not None
+        assert movement["quantity_change"] == 3
+        assert movement["previous_quantity"] == 50
+        assert movement["new_quantity"] == 53
+
+
+def test_purchase_receiving_completes_order(client):
+    product_id, item_id = create_ordered_purchase_order(client)
+
+    client.post(
+        "/purchase-orders/1/receive",
+        data={
+            "item_id": [str(item_id)],
+            "received_quantity": ["5"]
+        }
+    )
+
+    from app import get_db
+
+    with client.application.app_context():
+        conn = get_db()
+
+        product = conn.execute(
+            "SELECT quantity FROM products WHERE id = ?",
+            (product_id,)
+        ).fetchone()
+
+        order = conn.execute(
+            "SELECT status FROM purchase_orders WHERE id = 1"
+        ).fetchone()
+
+        assert product["quantity"] == 55
+        assert order["status"] == "Received"
+
+
+def test_purchase_receiving_rejects_over_receiving(client):
+    product_id, item_id = create_ordered_purchase_order(client)
+
+    client.post(
+        "/purchase-orders/1/receive",
+        data={
+            "item_id": [str(item_id)],
+            "received_quantity": ["6"]
+        }
+    )
+
+    from app import get_db
+
+    with client.application.app_context():
+        conn = get_db()
+
+        product = conn.execute(
+            "SELECT quantity FROM products WHERE id = ?",
+            (product_id,)
+        ).fetchone()
+
+        item = conn.execute(
+            "SELECT received_quantity FROM purchase_order_items WHERE id = ?",
+            (item_id,)
+        ).fetchone()
+
+        order = conn.execute(
+            "SELECT status FROM purchase_orders WHERE id = 1"
+        ).fetchone()
+
+        movements = conn.execute(
+            """
+            SELECT COUNT(*)
+            FROM stock_movements
+            WHERE action = 'Purchase Received'
+            """
+        ).fetchone()[0]
+
+        assert product["quantity"] == 50
+        assert item["received_quantity"] == 0
+        assert order["status"] == "Ordered"
+        assert movements == 0
+
+
+def test_purchase_receiving_rejects_draft_order(client):
+    supplier_id, product_id = setup_purchase_order_data(client)
+
+    client.post(
+        "/purchase-orders",
+        data={
+            "supplier_id": str(supplier_id),
+            "product_id": [str(product_id)],
+            "quantity": ["5"],
+            "unit_price": ["20.00"],
+            "order_date": "2026-12-19",
+            "expected_date": "",
+            "notes": ""
+        }
+    )
+
+    response = client.get("/purchase-orders/1/receive")
+
+    assert response.status_code == 302
+    assert "/purchase-orders" in response.headers["Location"]
+
+    response = client.post(
+        "/purchase-orders/1/receive",
+        data={
+            "item_id": ["1"],
+            "received_quantity": ["5"]
+        }
+    )
+
+    assert response.status_code == 302
+
+    from app import get_db
+
+    with client.application.app_context():
+        conn = get_db()
+
+        product = conn.execute(
+            "SELECT quantity FROM products WHERE id = ?",
+            (product_id,)
+        ).fetchone()
+
+        assert product["quantity"] == 50
+
+def test_purchase_order_rejects_duplicate_products(client):
+    supplier_id, product_id = setup_purchase_order_data(client)
+
+    response = client.post(
+        "/purchase-orders",
+        data={
+            "supplier_id": str(supplier_id),
+            "product_id": [str(product_id), str(product_id)],
+            "quantity": ["5", "3"],
+            "unit_price": ["20.00", "18.00"],
+            "order_date": "2026-12-19",
+            "expected_date": "2026-12-25",
+            "notes": "Duplicate product test"
+        }
+    )
+
+    assert response.status_code == 302
+
+    from app import get_db
+
+    with client.application.app_context():
+        conn = get_db()
+
+        orders = conn.execute(
+            "SELECT COUNT(*) FROM purchase_orders"
+        ).fetchone()[0]
+
+        items = conn.execute(
+            "SELECT COUNT(*) FROM purchase_order_items"
+        ).fetchone()[0]
+
+        assert orders == 0
+        assert items == 0

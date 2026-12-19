@@ -1,0 +1,147 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Receive Purchase Order | StockTrack</title>
+
+    <link
+        rel="stylesheet"
+        href="{{ url_for('static', filename='css/receive_purchase_order.css') }}"
+    >
+</head>
+<body>
+
+<div class="page-container">
+
+    <header class="page-header">
+        <div>
+            <h1>Receive Purchase Order</h1>
+            <p>Record the products received from your supplier.</p>
+        </div>
+
+        <a href="{{ url_for('purchase_orders') }}" class="back-link">
+            ← Back to Purchase Orders
+        </a>
+    </header>
+
+    <section class="order-summary">
+        <div>
+            <span class="summary-label">Purchase Order</span>
+            <strong>{{ order.po_number }}</strong>
+        </div>
+
+        <div>
+            <span class="summary-label">Supplier</span>
+            <strong>{{ order.supplier_name }}</strong>
+        </div>
+
+        <div>
+            <span class="summary-label">Order Date</span>
+            <strong>{{ order.order_date }}</strong>
+        </div>
+
+        <div>
+            <span class="summary-label">Status</span>
+            <strong class="status">{{ order.status }}</strong>
+        </div>
+    </section>
+
+    <section class="receiving-card">
+
+        <div class="section-heading">
+            <h2>Items to Receive</h2>
+            <p>
+                Enter the quantity received in this delivery.
+                Enter 0 for items not received.
+            </p>
+        </div>
+
+        <form
+            method="POST"
+            action="{{ url_for('receive_purchase_order', order_id=order.id) }}"
+        >
+
+            <input
+                type="hidden"
+                name="csrf_token"
+                value="{{ csrf_token() }}"
+            >
+
+            <div class="table-wrapper">
+                <table>
+                    <thead>
+                        <tr>
+                            <th>Product</th>
+                            <th>Ordered</th>
+                            <th>Already Received</th>
+                            <th>Remaining</th>
+                            <th>Receiving Now</th>
+                        </tr>
+                    </thead>
+
+                    <tbody>
+                        {% for item in items %}
+                        <tr>
+                            <td>
+                                <strong>{{ item.product_name }}</strong>
+
+                                <input
+                                    type="hidden"
+                                    name="item_id"
+                                    value="{{ item.id }}"
+                                >
+                            </td>
+
+                            <td>{{ item.quantity }}</td>
+
+                            <td>{{ item.received_quantity }}</td>
+
+                            <td>
+                                {{ item.quantity - item.received_quantity }}
+                            </td>
+
+                            <td>
+                                <input
+                                    type="number"
+                                    name="received_quantity"
+                                    min="0"
+                                    max="{{ item.quantity - item.received_quantity }}"
+                                    step="1"
+                                    value="0"
+                                    required
+                                >
+                            </td>
+                        </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+
+            <div class="receiving-note">
+                <strong>Important:</strong>
+                Confirming receiving will automatically increase product stock
+                and record the transaction in Stock History.
+            </div>
+
+            <div class="form-actions">
+                <a
+                    href="{{ url_for('purchase_orders') }}"
+                    class="cancel-button"
+                >
+                    Cancel
+                </a>
+
+                <button type="submit" class="confirm-button">
+                    Confirm Receiving
+                </button>
+            </div>
+
+        </form>
+
+    </section>
+
+</div>
+
+</body>
+</html>

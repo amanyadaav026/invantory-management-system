@@ -361,6 +361,76 @@ def init_db():
             ON suppliers(name)
         """)
 
+        # Create purchase orders table
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS purchase_orders (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                po_number TEXT UNIQUE,
+                supplier_id INTEGER NOT NULL,
+                status TEXT NOT NULL DEFAULT 'Draft'
+                    CHECK (
+                        status IN (
+                            'Draft',
+                            'Ordered',
+                            'Partially Received',
+                            'Received',
+                            'Cancelled'
+                        )
+                    ),
+                order_date TEXT NOT NULL DEFAULT CURRENT_DATE,
+                expected_date TEXT,
+                notes TEXT,
+                subtotal REAL NOT NULL DEFAULT 0
+                    CHECK (subtotal >= 0),
+                total REAL NOT NULL DEFAULT 0
+                    CHECK (total >= 0),
+                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                FOREIGN KEY (supplier_id)
+                    REFERENCES suppliers(id) ON DELETE RESTRICT
+            )
+        """)
+
+        # Create purchase order items table
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS purchase_order_items (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                purchase_order_id INTEGER NOT NULL,
+                product_id INTEGER,
+                product_name TEXT NOT NULL,
+                quantity INTEGER NOT NULL
+                    CHECK (quantity > 0),
+                received_quantity INTEGER NOT NULL DEFAULT 0
+                    CHECK (
+                        received_quantity >= 0
+                        AND received_quantity <= quantity
+                    ),
+                unit_price REAL NOT NULL
+                    CHECK (unit_price >= 0),
+                line_total REAL NOT NULL
+                    CHECK (line_total >= 0),
+                FOREIGN KEY (purchase_order_id)
+                    REFERENCES purchase_orders(id) ON DELETE CASCADE,
+                FOREIGN KEY (product_id)
+                    REFERENCES products(id) ON DELETE SET NULL
+            )
+        """)
+
+        conn.execute("""
+            CREATE INDEX IF NOT EXISTS idx_purchase_orders_supplier
+            ON purchase_orders(supplier_id)
+        """)
+
+        conn.execute("""
+            CREATE INDEX IF NOT EXISTS idx_purchase_orders_status
+            ON purchase_orders(status)
+        """)
+
+        conn.execute("""
+            CREATE INDEX IF NOT EXISTS idx_purchase_order_items_order
+            ON purchase_order_items(purchase_order_id)
+        """)
+
         conn.commit()
 
     except sqlite3.Error:
@@ -966,6 +1036,532 @@ def toggle_supplier_status(supplier_id):
         flash("Unable to update supplier status.", "error")
 
     return redirect(url_for("supplier_management"))
+
+@app.route("/purchase-orders", methods=["GET", "POST"])
+@admin_required
+def purchase_orders():
+    conn = get_db()
+
+    if request.method == "POST":
+        supplier_id = request.form.get("supplier_id", "").strip()
+        product_ids = request.form.getlist("product_id")
+        quantities = request.form.getlist("quantity")
+        unit_prices = request.form.getlist("unit_price")
+        order_date = request.form.get("order_date", "").strip()
+        expected_date = request.form.get("expected_date", "").strip()
+        notes = request.form.get("notes", "").strip()
+
+        try:
+            supplier_id = int(supplier_id)
+
+            if len(product_ids) == 0 or not (
+                len(product_ids) == len(quantities) == len(unit_prices)
+            ):
+                raise ValueError
+
+            if len(product_ids) > 100 or len(notes) > 1000:
+                raise ValueError
+
+            supplier = conn.execute(
+                """
+                SELECT id FROM suppliers
+                WHERE id = ? AND is_active = 1
+                """,
+                (supplier_id,)
+            ).fetchone()
+
+            if supplier is None:
+                flash("Please select a valid active supplier.", "error")
+                return redirect(url_for("purchase_orders"))
+
+            items = []
+            subtotal = 0
+            seen_product_ids = set()
+
+            for product_id, quantity, unit_price in zip(
+                product_ids, quantities, unit_prices
+            ):
+                product_id = int(product_id)
+                quantity = int(quantity)
+                unit_price = float(unit_price)
+
+                if product_id in seen_product_ids:
+                    raise ValueError
+
+                seen_product_ids.add(product_id)
+
+                if (
+                    quantity <= 0
+                    or not math.isfinite(unit_price)
+                    or unit_price < 0
+                ):
+                    raise ValueError
+
+                product = conn.execute(
+                    "SELECT id, name FROM products WHERE id = ?",
+                    (product_id,)
+                ).fetchone()
+
+                if product is None:
+                    raise ValueError
+
+                line_total = round(quantity * unit_price, 2)
+                subtotal = round(subtotal + line_total, 2)
+
+                items.append((
+                    product_id,
+                    product["name"],
+                    quantity,
+                    unit_price,
+                    line_total
+                ))
+
+            try:
+                parsed_order_date = datetime.strptime(
+                    order_date, "%Y-%m-%d"
+                ).date()
+
+                if parsed_order_date.isoformat() != order_date:
+                    raise ValueError
+
+                if expected_date:
+                    parsed_expected_date = datetime.strptime(
+                        expected_date, "%Y-%m-%d"
+                    ).date()
+
+                    if parsed_expected_date.isoformat() != expected_date:
+                        raise ValueError
+
+                    if parsed_expected_date < parsed_order_date:
+                        raise ValueError
+
+            except ValueError:
+                raise ValueError
+
+            cursor = conn.execute(
+                """
+                INSERT INTO purchase_orders (
+                    supplier_id, status, order_date,
+                    expected_date, notes, subtotal, total
+                )
+                VALUES (?, 'Draft', ?, ?, ?, ?, ?)
+                """,
+                (
+                    supplier_id,
+                    order_date,
+                    expected_date or None,
+                    notes,
+                    subtotal,
+                    subtotal
+                )
+            )
+
+            purchase_order_id = cursor.lastrowid
+            po_number = f"PO-{purchase_order_id:06d}"
+
+            conn.execute(
+                """
+                UPDATE purchase_orders
+                SET po_number = ?
+                WHERE id = ?
+                """,
+                (po_number, purchase_order_id)
+            )
+
+            for item in items:
+                conn.execute(
+                    """
+                    INSERT INTO purchase_order_items (
+                        purchase_order_id, product_id,
+                        product_name, quantity, unit_price,
+                        line_total
+                    )
+                    VALUES (?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        purchase_order_id,
+                        item[0],
+                        item[1],
+                        item[2],
+                        item[3],
+                        item[4]
+                    )
+                )
+
+            log_activity(
+                conn,
+                "Purchase Order Created",
+                f"Created {po_number} with {len(items)} item(s)."
+            )
+
+            conn.commit()
+            flash(
+                f"Purchase Order {po_number} created successfully.",
+                "success"
+            )
+
+        except (ValueError, TypeError, OverflowError):
+            conn.rollback()
+            flash("Invalid purchase order details. Please check all fields.", "error")
+
+        except sqlite3.Error:
+            conn.rollback()
+            app.logger.exception("Purchase order creation failed.")
+            flash("Unable to create purchase order.", "error")
+
+        return redirect(url_for("purchase_orders"))
+
+    orders = conn.execute(
+        """
+        SELECT
+            po.*,
+            suppliers.name AS supplier_name,
+            COUNT(poi.id) AS item_count
+        FROM purchase_orders po
+        JOIN suppliers ON suppliers.id = po.supplier_id
+        LEFT JOIN purchase_order_items poi
+            ON poi.purchase_order_id = po.id
+        GROUP BY po.id
+        ORDER BY po.id DESC
+        """
+    ).fetchall()
+
+    suppliers = conn.execute(
+        """
+        SELECT id, name
+        FROM suppliers
+        WHERE is_active = 1
+        ORDER BY name COLLATE NOCASE
+        """
+    ).fetchall()
+
+    products = conn.execute(
+        """
+        SELECT id, name, category, price
+        FROM products
+        ORDER BY name COLLATE NOCASE
+        """
+    ).fetchall()
+
+    return render_template(
+        "purchase_orders.html",
+        orders=orders,
+        suppliers=suppliers,
+        products=products,
+        today=datetime.now().date().isoformat()
+    )
+
+@app.route(
+    "/purchase-orders/<int:order_id>/status",
+    methods=["POST"]
+)
+@admin_required
+def update_purchase_order_status(order_id):
+    conn = get_db()
+
+    new_status = request.form.get("status", "").strip()
+
+    allowed_transitions = {
+        "Draft": {"Ordered", "Cancelled"},
+        "Ordered": {"Cancelled"},
+        "Partially Received": set(),
+        "Received": set(),
+        "Cancelled": set()
+    }
+
+    try:
+        order = conn.execute(
+            """
+            SELECT id, po_number, status
+            FROM purchase_orders
+            WHERE id = ?
+            """,
+            (order_id,)
+        ).fetchone()
+
+        if order is None:
+            flash("Purchase order not found.", "error")
+            return redirect(url_for("purchase_orders"))
+
+        current_status = order["status"]
+
+        if new_status not in allowed_transitions.get(
+            current_status, set()
+        ):
+            flash("Invalid purchase order status transition.", "error")
+            return redirect(url_for("purchase_orders"))
+
+        conn.execute(
+            """
+            UPDATE purchase_orders
+            SET status = ?,
+                updated_at = CURRENT_TIMESTAMP
+            WHERE id = ?
+            """,
+            (new_status, order_id)
+        )
+
+        log_activity(
+            conn,
+            "Purchase Order Status Updated",
+            f"{order['po_number']}: {current_status} → {new_status}"
+        )
+
+        conn.commit()
+
+        flash(
+            f"Purchase order {order['po_number']} updated to {new_status}.",
+            "success"
+        )
+
+    except sqlite3.Error:
+        conn.rollback()
+        app.logger.exception("Purchase order status update failed.")
+        flash("Unable to update purchase order status.", "error")
+
+    return redirect(url_for("purchase_orders"))
+
+@app.route(
+    "/purchase-orders/<int:order_id>/receive",
+    methods=["GET", "POST"]
+)
+@admin_required
+def receive_purchase_order(order_id):
+    conn = get_db()
+
+    if request.method == "POST":
+        item_ids = request.form.getlist("item_id")
+        received_quantities = request.form.getlist(
+            "received_quantity"
+        )
+
+        try:
+            if (
+                not item_ids
+                or len(item_ids) != len(received_quantities)
+                or len(item_ids) > 100
+                or len(set(item_ids)) != len(item_ids)
+            ):
+                raise ValueError
+
+            conn.execute("BEGIN IMMEDIATE")
+
+            order = conn.execute(
+                """
+                SELECT id, po_number, status
+                FROM purchase_orders
+                WHERE id = ?
+                """,
+                (order_id,)
+            ).fetchone()
+
+            if order is None:
+                raise ValueError
+
+            if order["status"] not in (
+                "Ordered",
+                "Partially Received"
+            ):
+                raise ValueError
+
+            items = conn.execute(
+                """
+                SELECT id, product_id, product_name,
+                       quantity, received_quantity
+                FROM purchase_order_items
+                WHERE purchase_order_id = ?
+                """,
+                (order_id,)
+            ).fetchall()
+
+            item_lookup = {
+                str(item["id"]): item for item in items
+            }
+
+            total_received_now = 0
+
+            for item_id, received_value in zip(
+                item_ids, received_quantities
+            ):
+                if item_id not in item_lookup:
+                    raise ValueError
+
+                received_now = int(received_value)
+
+                if received_now < 0:
+                    raise ValueError
+
+                if received_now == 0:
+                    continue
+
+                item = item_lookup[item_id]
+
+                remaining = (
+                    item["quantity"] - item["received_quantity"]
+                )
+
+                if received_now > remaining:
+                    raise ValueError
+
+                if item["product_id"] is None:
+                    raise ValueError
+
+                product = conn.execute(
+                    """
+                    SELECT id, name, quantity
+                    FROM products
+                    WHERE id = ?
+                    """,
+                    (item["product_id"],)
+                ).fetchone()
+
+                if product is None:
+                    raise ValueError
+
+                previous_quantity = product["quantity"]
+                new_quantity = previous_quantity + received_now
+
+                conn.execute(
+                    """
+                    UPDATE products
+                    SET quantity = ?
+                    WHERE id = ?
+                    """,
+                    (new_quantity, product["id"])
+                )
+
+                conn.execute(
+                    """
+                    INSERT INTO stock_movements (
+                        product_id,
+                        original_product_id,
+                        product_name,
+                        action,
+                        quantity_change,
+                        previous_quantity,
+                        new_quantity
+                    )
+                    VALUES (?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        product["id"],
+                        product["id"],
+                        product["name"],
+                        "Purchase Received",
+                        received_now,
+                        previous_quantity,
+                        new_quantity
+                    )
+                )
+
+                conn.execute(
+                    """
+                    UPDATE purchase_order_items
+                    SET received_quantity = received_quantity + ?
+                    WHERE id = ?
+                    """,
+                    (received_now, item["id"])
+                )
+
+                total_received_now += received_now
+
+            if total_received_now == 0:
+                raise ValueError
+
+            remaining_items = conn.execute(
+                """
+                SELECT COUNT(*)
+                FROM purchase_order_items
+                WHERE purchase_order_id = ?
+                  AND received_quantity < quantity
+                """,
+                (order_id,)
+            ).fetchone()[0]
+
+            new_status = (
+                "Partially Received"
+                if remaining_items > 0
+                else "Received"
+            )
+
+            conn.execute(
+                """
+                UPDATE purchase_orders
+                SET status = ?,
+                    updated_at = CURRENT_TIMESTAMP
+                WHERE id = ?
+                """,
+                (new_status, order_id)
+            )
+
+            log_activity(
+                conn,
+                "Purchase Order Received",
+                (
+                    f"{order['po_number']}: received "
+                    f"{total_received_now} unit(s). "
+                    f"Status: {new_status}."
+                )
+            )
+
+            conn.commit()
+
+            flash(
+                f"{order['po_number']} received successfully. "
+                f"Status: {new_status}.",
+                "success"
+            )
+
+        except (ValueError, TypeError, OverflowError):
+            conn.rollback()
+            flash(
+                "Invalid receiving quantities. Please check the items.",
+                "error"
+            )
+
+        except sqlite3.Error:
+            conn.rollback()
+            app.logger.exception("Purchase receiving failed.")
+            flash(
+                "Unable to receive purchase order.",
+                "error"
+            )
+
+        return redirect(url_for("purchase_orders"))
+
+    order = conn.execute(
+        """
+        SELECT po.*, suppliers.name AS supplier_name
+        FROM purchase_orders po
+        JOIN suppliers ON suppliers.id = po.supplier_id
+        WHERE po.id = ?
+        """,
+        (order_id,)
+    ).fetchone()
+
+    if order is None:
+        flash("Purchase order not found.", "error")
+        return redirect(url_for("purchase_orders"))
+
+    if order["status"] not in ("Ordered", "Partially Received"):
+        flash("This purchase order cannot be received.", "error")
+        return redirect(url_for("purchase_orders"))
+
+    items = conn.execute(
+        """
+        SELECT *
+        FROM purchase_order_items
+        WHERE purchase_order_id = ?
+        ORDER BY id
+        """,
+        (order_id,)
+    ).fetchall()
+
+    return render_template(
+        "receive_purchase_order.html",
+        order=order,
+        items=items
+    )
 
 @app.route("/activity-log")
 @admin_required
@@ -1634,6 +2230,16 @@ REQUIRED_BACKUP_TABLES = {
         "id", "name", "contact_person", "phone",
         "email", "address", "gst_number", "notes",
         "is_active", "created_at", "updated_at"
+    },
+    "purchase_orders": {
+        "id", "po_number", "supplier_id", "status",
+        "order_date", "expected_date", "notes",
+        "subtotal", "total", "created_at", "updated_at"
+    },
+    "purchase_order_items": {
+        "id", "purchase_order_id", "product_id",
+        "product_name", "quantity", "received_quantity",
+        "unit_price", "line_total"
     },
 }
 

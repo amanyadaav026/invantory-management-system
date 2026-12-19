@@ -1,0 +1,361 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Purchase Orders | StockTrack</title>
+
+    <link
+        rel="stylesheet"
+        href="{{ url_for('static', filename='css/purchase_orders.css') }}"
+    >
+</head>
+<body>
+
+<div class="page-container">
+
+    <header class="topbar">
+        <a href="{{ url_for('home') }}" class="brand">◆ StockTrack</a>
+        <a href="{{ url_for('home') }}" class="back-link">← Dashboard</a>
+    </header>
+
+    <main class="main-content">
+
+        <section class="page-heading">
+            <div>
+                <p class="eyebrow">INVENTORY OPERATIONS</p>
+                <h1>Purchase Orders</h1>
+                <p class="subtitle">
+                    Create and manage purchase orders from your suppliers.
+                </p>
+            </div>
+        </section>
+
+        {% with messages = get_flashed_messages(with_categories=true) %}
+            {% if messages %}
+                <div class="flash-container">
+                    {% for category, message in messages %}
+                        <div class="flash-message {{ category }}">
+                            {{ message }}
+                        </div>
+                    {% endfor %}
+                </div>
+            {% endif %}
+        {% endwith %}
+
+        <section class="form-card">
+
+            <div class="section-heading">
+                <div>
+                    <h2>Create Purchase Order</h2>
+                    <p>Select a supplier and add the products you want to purchase.</p>
+                </div>
+            </div>
+
+            {% if suppliers and products %}
+
+            <form method="POST" action="{{ url_for('purchase_orders') }}" id="purchase-order-form">
+
+                <input
+                    type="hidden"
+                    name="csrf_token"
+                    value="{{ csrf_token() }}"
+                >
+
+                <div class="form-grid">
+
+                    <div class="form-group">
+                        <label for="supplier_id">Supplier *</label>
+                        <select id="supplier_id" name="supplier_id" required>
+                            <option value="">Select supplier</option>
+                            {% for supplier in suppliers %}
+                                <option value="{{ supplier.id }}">
+                                    {{ supplier.name }}
+                                </option>
+                            {% endfor %}
+                        </select>
+                    </div>
+
+                    <div class="form-group">
+                        <label for="order_date">Order Date *</label>
+                        <input
+                            type="date"
+                            id="order_date"
+                            name="order_date"
+                            value="{{ today if today is defined else '' }}"
+                            required
+                        >
+                    </div>
+
+                    <div class="form-group">
+                        <label for="expected_date">Expected Delivery Date</label>
+                        <input
+                            type="date"
+                            id="expected_date"
+                            name="expected_date"
+                        >
+                    </div>
+
+                    <div class="form-group full-width">
+                        <label for="notes">Notes</label>
+                        <textarea
+                            id="notes"
+                            name="notes"
+                            maxlength="1000"
+                            rows="3"
+                            placeholder="Additional purchase order details..."
+                        ></textarea>
+                    </div>
+
+                </div>
+
+                <div class="items-heading">
+                    <div>
+                        <h3>Purchase Items</h3>
+                        <p>Add one or more products to this order.</p>
+                    </div>
+
+                    <button type="button" class="secondary-btn" id="add-item">
+                        + Add Product
+                    </button>
+                </div>
+
+                <div id="purchase-items">
+
+                    <div class="purchase-item">
+
+                        <div class="form-group product-field">
+                            <label>Product *</label>
+                            <select name="product_id" required>
+                                <option value="">Select product</option>
+                                {% for product in products %}
+                                    <option value="{{ product.id }}">
+                                        {{ product.name }} ({{ product.category }})
+                                    </option>
+                                {% endfor %}
+                            </select>
+                        </div>
+
+                        <div class="form-group quantity-field">
+                            <label>Quantity *</label>
+                            <input
+                                type="number"
+                                name="quantity"
+                                min="1"
+                                step="1"
+                                placeholder="Quantity"
+                                required
+                            >
+                        </div>
+
+                        <div class="form-group price-field">
+                            <label>Unit Purchase Price *</label>
+                            <input
+                                type="number"
+                                name="unit_price"
+                                min="0"
+                                step="0.01"
+                                placeholder="0.00"
+                                required
+                            >
+                        </div>
+
+                        <button
+                            type="button"
+                            class="remove-item"
+                            disabled
+                            aria-label="Remove product"
+                        >
+                            Remove
+                        </button>
+
+                    </div>
+
+                </div>
+
+                <div class="form-actions">
+                    <button type="reset" class="cancel-btn">
+                        Reset
+                    </button>
+
+                    <button type="submit" class="primary-btn">
+                        Create Purchase Order
+                    </button>
+                </div>
+
+                <p class="form-note">
+                    Creating a purchase order does not change your current stock.
+                    Stock updates only when products are received.
+                </p>
+
+            </form>
+
+            {% elif not suppliers %}
+                <div class="empty-state">
+                    <h3>No Active Suppliers</h3>
+                    <p>Add or activate a supplier before creating a purchase order.</p>
+                    <a href="{{ url_for('supplier_management') }}">Manage Suppliers</a>
+                </div>
+
+            {% else %}
+                <div class="empty-state">
+                    <h3>No Products Available</h3>
+                    <p>Add products to your inventory before creating a purchase order.</p>
+                    <a href="{{ url_for('home') }}">Go to Dashboard</a>
+                </div>
+            {% endif %}
+
+        </section>
+
+        <section class="orders-card">
+
+            <div class="section-heading">
+                <div>
+                    <h2>Purchase Order History</h2>
+                    <p>View and manage your previously created orders.</p>
+                </div>
+
+                <span class="order-count">{{ orders|length }} Orders</span>
+            </div>
+
+            {% if orders %}
+
+            <div class="table-wrapper">
+                <table>
+                    <thead>
+                        <tr>
+                            <th>PO Number</th>
+                            <th>Supplier</th>
+                            <th>Order Date</th>
+                            <th>Items</th>
+                            <th>Total</th>
+                            <th>Status</th>
+                            <th>Update Status</th>
+                        </tr>
+                    </thead>
+
+                    <tbody>
+                        {% for order in orders %}
+                        <tr>
+                            <td class="po-number">
+                                {{ order.po_number }}
+                            </td>
+
+                            <td>{{ order.supplier_name }}</td>
+
+                            <td>{{ order.order_date }}</td>
+
+                            <td>{{ order.item_count }}</td>
+
+                            <td class="amount">
+                                ₹{{ "%.2f"|format(order.total) }}
+                            </td>
+
+                            <td>
+                                <span class="status-badge {{ order.status|lower|replace(' ', '-') }}">
+                                    {{ order.status }}
+                                </span>
+                            </td>
+
+                            <td>
+                                {% if order.status in ['Ordered', 'Partially Received'] %}
+                                    <a
+                                        href="{{ url_for('receive_purchase_order', order_id=order.id) }}"
+                                        class="update-btn"
+                                    >
+                                        Receive Items
+                                    </a>
+                                {% endif %}
+                                {% if order.status in ['Draft', 'Ordered'] %}
+                                    <form
+                                        method="POST"
+                                        action="{{ url_for('update_purchase_order_status', order_id=order.id) }}"
+                                        class="status-form"
+                                    >
+                                        <input
+                                            type="hidden"
+                                            name="csrf_token"
+                                            value="{{ csrf_token() }}"
+                                        >
+                                        <select name="status" required>
+                                            {% if order.status == 'Draft' %}
+                                                <option value="Ordered">Mark Ordered</option>
+                                                <option value="Cancelled">Cancel Order</option>
+                                            {% else %}
+                                                <option value="Cancelled">Cancel Order</option>
+                                            {% endif %}
+                                        </select>
+                                        <button type="submit" class="update-btn">
+                                            Update
+                                        </button>
+                                    </form>
+                                {% elif order.status not in ['Partially Received', 'Received', 'Cancelled'] %}
+                                    <span class="muted">No actions available</span>
+                                {% endif %}
+                            </td>
+                        </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+
+            {% else %}
+
+            <div class="empty-state">
+                <h3>No Purchase Orders Yet</h3>
+                <p>Your newly created purchase orders will appear here.</p>
+            </div>
+
+            {% endif %}
+
+        </section>
+
+    </main>
+
+</div>
+
+<script>
+    const itemsContainer = document.getElementById("purchase-items");
+    const addItemButton = document.getElementById("add-item");
+
+    if (itemsContainer && addItemButton) {
+
+        addItemButton.addEventListener("click", function () {
+
+            if (itemsContainer.children.length >= 100) {
+                alert("Maximum 100 products are allowed in one purchase order.");
+                return;
+            }
+
+            const firstItem = itemsContainer.querySelector(".purchase-item");
+            const newItem = firstItem.cloneNode(true);
+
+            newItem.querySelectorAll("input").forEach(input => {
+                input.value = "";
+            });
+
+            newItem.querySelectorAll("select").forEach(select => {
+                select.selectedIndex = 0;
+            });
+
+            newItem.querySelector(".remove-item").disabled = false;
+
+            itemsContainer.appendChild(newItem);
+        });
+
+        itemsContainer.addEventListener("click", function (event) {
+
+            if (event.target.classList.contains("remove-item")) {
+                const item = event.target.closest(".purchase-item");
+
+                if (itemsContainer.children.length > 1) {
+                    item.remove();
+                }
+            }
+
+        });
+    }
+</script>
+
+</body>
+</html>
