@@ -539,7 +539,8 @@ body {
 }
 
 .history-filter-button,
-.history-reset-button {
+.history-reset-button,
+.history-export-button {
     display: inline-flex;
     align-items: center;
     justify-content: center;
@@ -562,6 +563,21 @@ body {
 
 .history-filter-button:hover {
     background: var(--history-primary-hover);
+}
+
+.history-export-button {
+    border: 1px solid var(--history-green);
+    background: var(--history-green);
+    color: #ffffff;
+}
+
+.history-export-button:hover {
+    background: #166534;
+}
+
+.history-export-button:focus-visible {
+    outline: 3px solid #bbf7d0;
+    outline-offset: 3px;
 }
 
 .history-reset-button {
@@ -596,7 +612,8 @@ body {
     }
 
     .history-filter-button,
-    .history-reset-button {
+    .history-reset-button,
+    .history-export-button {
         flex: 1;
     }
 }

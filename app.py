@@ -2059,6 +2059,100 @@ def stock_history():
         stock_out_count=movement_summary["stock_out"] or 0
     )
 
+@app.route("/stock-history/export")
+@login_required
+def export_stock_history():
+    conn = get_db()
+
+    search = request.args.get("search", "").strip()
+    action = request.args.get("action", "").strip()
+    start_date = request.args.get("start_date", "").strip()
+    end_date = request.args.get("end_date", "").strip()
+
+    # Validate date inputs.
+    try:
+        if start_date:
+            datetime.strptime(start_date, "%Y-%m-%d")
+    except ValueError:
+        start_date = ""
+
+    try:
+        if end_date:
+            datetime.strptime(end_date, "%Y-%m-%d")
+    except ValueError:
+        end_date = ""
+
+    if start_date and end_date and start_date > end_date:
+        start_date = ""
+        end_date = ""
+
+    query = """
+        SELECT original_product_id, product_name, action,
+               quantity_change, previous_quantity,
+               new_quantity, created_at
+        FROM stock_movements
+        WHERE 1 = 1
+    """
+
+    params = []
+
+    if search:
+        query += " AND product_name LIKE ?"
+        params.append(f"%{search}%")
+
+    if action in ("Stock In", "Stock Out", "Edit"):
+        query += " AND action = ?"
+        params.append(action)
+
+    if start_date:
+        query += " AND DATE(created_at) >= DATE(?)"
+        params.append(start_date)
+
+    if end_date:
+        query += " AND DATE(created_at) <= DATE(?)"
+        params.append(end_date)
+
+    movements = conn.execute(
+        query + " ORDER BY id DESC",
+        params
+    ).fetchall()
+
+    output = io.StringIO()
+    writer = csv.writer(output)
+
+    writer.writerow([
+        "Product ID",
+        "Product Name",
+        "Action",
+        "Quantity Change",
+        "Previous Quantity",
+        "New Quantity",
+        "Date"
+    ])
+
+    for movement in movements:
+        writer.writerow([
+            movement["original_product_id"],
+            safe_csv_cell(movement["product_name"]),
+            safe_csv_cell(movement["action"]),
+            movement["quantity_change"],
+            movement["previous_quantity"],
+            movement["new_quantity"],
+            movement["created_at"]
+        ])
+
+    csv_data = "\ufeff" + output.getvalue()
+    output.close()
+
+    return Response(
+        csv_data,
+        mimetype="text/csv; charset=utf-8",
+        headers={
+            "Content-Disposition":
+                "attachment; filename=stocktrack_stock_history.csv"
+        }
+    )
+
 @app.route("/product/<int:product_id>")
 @login_required
 def product_details(product_id):

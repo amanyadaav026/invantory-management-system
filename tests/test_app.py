@@ -3099,3 +3099,90 @@ def test_stock_history_pagination(client):
     assert "Page 1 of 3" in html
     assert "start_date=2026-12-01" in html
     assert "end_date=2026-12-31" in html
+
+
+def test_stock_history_csv_export(client):
+    import csv
+    import io
+    from app import create_user, get_db
+
+    with client.application.app_context():
+        assert create_user("export_admin", "ExportPassword123!")
+
+        conn = get_db()
+        conn.execute(
+            "UPDATE users SET role = 'admin' WHERE username = ?",
+            ("export_admin",)
+        )
+
+        # Create 12 matching movements to verify export ignores pagination.
+        for i in range(12):
+            name = "Export =1+1" if i == 0 else f"Export Product {i + 1}"
+
+            conn.execute("""
+                INSERT INTO stock_movements
+                (product_id, original_product_id, product_name, action,
+                 quantity_change, previous_quantity, new_quantity, created_at)
+                VALUES (NULL, 999, ?, 'Stock In', 5, 10, 15, ?)
+            """, (name, "2026-12-15 10:00:00"))
+
+        # Add a movement that should be excluded by filters.
+        conn.execute("""
+            INSERT INTO stock_movements
+            (product_id, original_product_id, product_name, action,
+             quantity_change, previous_quantity, new_quantity, created_at)
+            VALUES (NULL, 1000, 'Other Product', 'Stock Out', 3, 10, 7, ?)
+        """, ("2026-12-15 11:00:00",))
+
+        conn.commit()
+
+    client.post("/login", data={
+        "username": "export_admin",
+        "password": "ExportPassword123!"
+    })
+
+    response = client.get(
+        "/stock-history/export?search=Export&action=Stock In"
+        "&start_date=2026-12-15&end_date=2026-12-15"
+    )
+
+    assert response.status_code == 200
+    assert response.mimetype == "text/csv"
+    assert "stocktrack_stock_history.csv" in response.headers["Content-Disposition"]
+
+    csv_data = response.get_data(as_text=True)
+    rows = list(csv.reader(io.StringIO(csv_data.lstrip("\ufeff"))))
+
+    # Header + all 12 matching records, not just the first 10.
+    assert len(rows) == 13
+
+    assert rows[0] == [
+        "Product ID",
+        "Product Name",
+        "Action",
+        "Quantity Change",
+        "Previous Quantity",
+        "New Quantity",
+        "Date"
+    ]
+
+    product_names = [row[1] for row in rows[1:]]
+
+    assert "Export =1+1" in product_names
+    assert all(name.startswith("Export") for name in product_names)
+    assert "Other Product" not in product_names
+
+def test_safe_csv_cell_prevents_formula_injection():
+    from app import safe_csv_cell
+
+    assert safe_csv_cell("=1+1") == "'=1+1"
+    assert safe_csv_cell("+SUM(A1:A2)") == "'+SUM(A1:A2)"
+    assert safe_csv_cell("-1+2") == "'-1+2"
+    assert safe_csv_cell("@SUM(A1)") == "'@SUM(A1)"
+    assert safe_csv_cell("Normal Product") == "Normal Product"
+
+def test_stock_history_csv_export_requires_login(client):
+    response = client.get("/stock-history/export")
+
+    assert response.status_code == 302
+    assert "/login" in response.headers["Location"]

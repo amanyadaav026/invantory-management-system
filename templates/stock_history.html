@@ -167,6 +167,19 @@
                     Reset
                 </a>
 
+                <a
+                    href="{{ url_for(
+                        'export_stock_history',
+                        search=search,
+                        action=selected_action,
+                        start_date=start_date,
+                        end_date=end_date
+                    ) }}"
+                    class="history-export-button"
+                >
+                    ↓ Export CSV
+                </a>
+
             </form>
 
             {% if movements %}
