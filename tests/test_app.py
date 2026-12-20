@@ -488,7 +488,8 @@ def test_admin_can_create_product(client):
             "name": "Test Laptop",
             "category": "Electronics",
             "quantity": "10",
-            "price": "50000"
+            "price": "50000",
+            "reorder_level": "12"
         }
     )
 
@@ -499,7 +500,7 @@ def test_admin_can_create_product(client):
 
         product = conn.execute(
             """
-            SELECT name, category, quantity, price, sku
+            SELECT name, category, quantity, price, sku, reorder_level
             FROM products
             WHERE name = ?
             """,
@@ -509,6 +510,7 @@ def test_admin_can_create_product(client):
         assert product is not None
         assert product["category"] == "Electronics"
         assert product["quantity"] == 10
+        assert product["reorder_level"] == 12
         assert product["price"] == 50000
         assert product["sku"].startswith("ST-")
 
@@ -770,7 +772,8 @@ def test_admin_can_edit_product(client):
             "name": "Updated Product",
             "category": "Electronics",
             "quantity": "12",
-            "price": "250"
+            "price": "250",
+            "reorder_level": "15"
         }
     )
 
@@ -787,6 +790,7 @@ def test_admin_can_edit_product(client):
         assert product["name"] == "Updated Product"
         assert product["category"] == "Electronics"
         assert product["quantity"] == 12
+        assert product["reorder_level"] == 15
         assert product["price"] == 250
 
         movement = conn.execute(
@@ -2654,6 +2658,61 @@ def test_dashboard_search_filters_products(client):
     assert data["page"] == 1
     assert data["total_pages"] == 0
     assert data["result_count"] == 0
+
+def test_dashboard_uses_custom_reorder_levels(client):
+    from app import create_user, get_db
+
+    with client.application.app_context():
+        assert create_user("reorder_admin", "ReorderPassword123!")
+
+        conn = get_db()
+        conn.execute(
+            "UPDATE users SET role = 'admin' WHERE username = ?",
+            ("reorder_admin",)
+        )
+
+        products = [
+            ("Low Threshold Product", "Testing", 4, 100, 5, "ST-REORDER-01"),
+            ("Healthy Stock Product", "Testing", 4, 100, 3, "ST-REORDER-02"),
+            ("Out Of Stock Product", "Testing", 0, 100, 5, "ST-REORDER-03")
+        ]
+
+        for name, category, quantity, price, reorder_level, sku in products:
+            conn.execute(
+                """
+                INSERT INTO products (
+                    name, category, quantity, price,
+                    reorder_level, sku
+                )
+                VALUES (?, ?, ?, ?, ?, ?)
+                """,
+                (name, category, quantity, price, reorder_level, sku)
+            )
+
+        conn.commit()
+
+    client.post(
+        "/login",
+        data={
+            "username": "reorder_admin",
+            "password": "ReorderPassword123!"
+        }
+    )
+
+    response = client.get("/")
+
+    assert response.status_code == 200
+
+    html = response.get_data(as_text=True)
+
+    alerts_section = html.split(
+        '<section class="stock-alerts-section" id="stock-alerts">',
+        1
+    )[1].split("</section>", 1)[0]
+
+    assert "Low Threshold Product" in alerts_section
+    assert "Out Of Stock Product" in alerts_section
+    assert "Healthy Stock Product" not in alerts_section
 
 def test_dashboard_pagination(client):
     from app import create_user, get_db

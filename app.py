@@ -210,6 +210,14 @@ def init_db():
                 "ALTER TABLE products ADD COLUMN sku TEXT"
             )
 
+        # Add reorder level column if it does not exist
+        if "reorder_level" not in product_columns:
+            conn.execute("""
+                ALTER TABLE products
+                ADD COLUMN reorder_level INTEGER NOT NULL DEFAULT 5
+                CHECK (reorder_level >= 0)
+            """)
+
         # Generate SKU for existing products
         conn.execute("""
             UPDATE products
@@ -2817,7 +2825,8 @@ def home():
     # Global low-stock products
     low_stock_products = conn.execute("""
         SELECT * FROM products
-        WHERE quantity > 0 AND quantity <= 5
+        WHERE quantity > 0
+        AND quantity <= reorder_level
         ORDER BY id DESC
     """).fetchall()
 
@@ -2830,7 +2839,8 @@ def home():
 
     low_stock = conn.execute("""
         SELECT COUNT(*) FROM products
-        WHERE quantity > 0 AND quantity <= 5
+        WHERE quantity > 0
+        AND quantity <= reorder_level
     """).fetchone()[0]
 
     out_of_stock = conn.execute("""
@@ -2931,7 +2941,11 @@ def export_inventory():
     conn = get_db()
 
     products = conn.execute(
-        "SELECT id, sku, name, category, quantity, price FROM products ORDER BY id ASC"
+        """
+        SELECT id, sku, name, category, quantity, price, reorder_level
+        FROM products
+        ORDER BY id ASC
+        """
     ).fetchall()
 
     output = io.StringIO()
@@ -2944,6 +2958,7 @@ def export_inventory():
         "Category",
         "Quantity",
         "Unit Price (INR)",
+        "Reorder Level",
         "Inventory Value (INR)"
     ])
 
@@ -2955,6 +2970,7 @@ def export_inventory():
             safe_csv_cell(product["category"]),
             product["quantity"],
             f'{product["price"]:.2f}',
+            product["reorder_level"],
             f'{product["quantity"] * product["price"]:.2f}'
         ])
 
@@ -3032,11 +3048,15 @@ def import_inventory():
             try:
                 quantity = int(row.get("Quantity", ""))
                 price = float(row.get("Unit Price (INR)", ""))
+                reorder_level = int(
+                    row.get("Reorder Level") or 5
+                )
 
                 if (
                     not name
                     or not category
                     or quantity < 0
+                    or reorder_level < 0
                     or not math.isfinite(price)
                     or price < 0
                 ):
@@ -3062,10 +3082,12 @@ def import_inventory():
 
             cursor = conn.execute(
                 """
-                INSERT INTO products (name, category, quantity, price)
-                VALUES (?, ?, ?, ?)
+                INSERT INTO products (
+                    name, category, quantity, price, reorder_level
+                )
+                VALUES (?, ?, ?, ?, ?)
                 """,
-                (name, category, quantity, price)
+                (name, category, quantity, price, reorder_level)
             )
 
             product_id = cursor.lastrowid
@@ -3188,7 +3210,8 @@ def cleanup_old_database_backups():
 
 REQUIRED_BACKUP_TABLES = {
     "products": {
-        "id", "name", "category", "quantity", "price", "sku"
+        "id", "name", "category", "quantity", "price", "sku",
+        "reorder_level"
     },
     "users": {
         "id", "username", "password_hash", "created_at",
@@ -3536,11 +3559,23 @@ def add_product():
     try:
         quantity = int(request.form["quantity"])
         price = float(request.form["price"])
-    except ValueError:
-        flash("Quantity must be a whole number and price must be a valid number.", "error")
+        reorder_level = int(
+            request.form.get("reorder_level", "5")
+        )
+    except (ValueError, TypeError):
+        flash(
+            "Quantity and reorder level must be whole numbers, "
+            "and price must be valid.",
+            "error"
+        )
         return redirect(url_for("home"))
 
-    if quantity < 0 or not math.isfinite(price) or price < 0:
+    if (
+        quantity < 0
+        or reorder_level < 0
+        or not math.isfinite(price)
+        or price < 0
+    ):
         flash("Quantity must be non-negative and price must be a valid non-negative number.", "error")
         return redirect(url_for("home"))
 
@@ -3558,9 +3593,13 @@ def add_product():
         return redirect(url_for("home"))
 
     cursor = conn.execute(
-        """INSERT INTO products (name, category, quantity, price)
-           VALUES (?, ?, ?, ?)""",
-        (name, category, quantity, price)
+        """
+        INSERT INTO products (
+            name, category, quantity, price, reorder_level
+        )
+        VALUES (?, ?, ?, ?, ?)
+        """,
+        (name, category, quantity, price, reorder_level)
     )
 
     product_id = cursor.lastrowid
@@ -3633,12 +3672,27 @@ def edit_product(product_id):
     try:
         quantity = int(request.form["quantity"])
         price = float(request.form["price"])
-    except ValueError:
-        flash("Quantity must be a whole number and price must be a valid number.", "error")
+        reorder_level = int(
+            request.form.get("reorder_level", "5")
+        )
+    except (ValueError, TypeError):
+        flash(
+            "Quantity and reorder level must be whole numbers, "
+            "and price must be valid.",
+            "error"
+        )
         return redirect(url_for("home"))
 
-    if quantity < 0 or not math.isfinite(price) or price < 0:
-        flash("Quantity must be non-negative and price must be a valid non-negative number.", "error")
+    if (
+        quantity < 0
+        or reorder_level < 0
+        or not math.isfinite(price)
+        or price < 0
+    ):
+        flash(
+            "Quantity, price and reorder level must be non-negative.",
+            "error"
+        )
         return redirect(url_for("home"))
 
     conn = get_db()
@@ -3671,9 +3725,20 @@ def edit_product(product_id):
 
     conn.execute("""
         UPDATE products
-        SET name = ?, category = ?, quantity = ?, price = ?
+        SET name = ?,
+            category = ?,
+            quantity = ?,
+            price = ?,
+            reorder_level = ?
         WHERE id = ?
-    """, (name, category, quantity, price, product_id))
+    """, (
+        name,
+        category,
+        quantity,
+        price,
+        reorder_level,
+        product_id
+    ))
 
     if quantity != previous_quantity:
         conn.execute("""

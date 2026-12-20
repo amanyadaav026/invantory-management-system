@@ -180,7 +180,9 @@
                                     <div class="alert-details">
                                         <strong>{{ product.name }}</strong>
                                         <span>{{ product.category }} · Product #{{ product.id }}</span>
-                                        <p>Low stock — consider restocking soon.</p>
+                                        <p>
+                                            Low stock — reorder level: {{ product.reorder_level }} units.
+                                        </p>
                                     </div>
                                     <span class="alert-quantity">{{ product.quantity }} left</span>
                                     <a href="{{ url_for('product_details', product_id=product.id) }}"
@@ -485,6 +487,20 @@
                             <div class="form-group">
                                 <label for="product-quantity">Stock Quantity</label>
                                 <input type="number" id="product-quantity" name="quantity" min="0" step="1" placeholder="Enter quantity" required>
+                            </div>
+
+                            <div class="form-group">
+                                <label for="product-reorder-level">Reorder Level</label>
+                                <input
+                                    type="number"
+                                    id="product-reorder-level"
+                                    name="reorder_level"
+                                    min="0"
+                                    step="1"
+                                    value="5"
+                                    placeholder="Default: 5"
+                                    required
+                                >
                             </div>
 
                             <button type="submit" class="primary-button form-submit">＋ Add Product</button>
