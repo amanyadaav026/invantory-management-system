@@ -2026,6 +2026,200 @@ def sales_returns():
         today=datetime.now().date().isoformat()
     )
 
+@app.route("/sales-reports")
+@admin_required
+def sales_reports():
+    conn = get_db()
+
+    start_date = request.args.get("start_date", "").strip()
+    end_date = request.args.get("end_date", "").strip()
+
+    # Validate dates.
+    try:
+        if start_date:
+            datetime.strptime(start_date, "%Y-%m-%d")
+    except ValueError:
+        start_date = ""
+
+    try:
+        if end_date:
+            datetime.strptime(end_date, "%Y-%m-%d")
+    except ValueError:
+        end_date = ""
+
+    if start_date and end_date and start_date > end_date:
+        start_date = ""
+        end_date = ""
+
+    invoice_filter = ""
+    invoice_params = []
+
+    if start_date:
+        invoice_filter += " AND DATE(invoice_date) >= DATE(?)"
+        invoice_params.append(start_date)
+
+    if end_date:
+        invoice_filter += " AND DATE(invoice_date) <= DATE(?)"
+        invoice_params.append(end_date)
+
+    summary = conn.execute(
+        """
+        SELECT
+            COUNT(*) AS total_invoices,
+            COALESCE(SUM(total), 0) AS gross_sales,
+            COALESCE(AVG(total), 0) AS average_invoice
+        FROM sales_invoices
+        WHERE status = 'Completed'
+        """ + invoice_filter,
+        invoice_params
+    ).fetchone()
+
+    refund_filter = ""
+    refund_params = []
+
+    if start_date:
+        refund_filter += " AND DATE(return_date) >= DATE(?)"
+        refund_params.append(start_date)
+
+    if end_date:
+        refund_filter += " AND DATE(return_date) <= DATE(?)"
+        refund_params.append(end_date)
+
+    total_refunds = conn.execute(
+        """
+        SELECT COALESCE(SUM(total_refund), 0)
+        FROM sales_returns
+        WHERE 1 = 1
+        """ + refund_filter,
+        refund_params
+    ).fetchone()[0]
+
+    gross_sales = summary["gross_sales"] or 0
+    net_sales = gross_sales - total_refunds
+
+    top_products = conn.execute(
+        """
+        SELECT
+            sii.product_name,
+            SUM(sii.quantity) AS total_quantity,
+            SUM(sii.line_total) AS total_revenue
+        FROM sales_invoice_items sii
+        JOIN sales_invoices si ON si.id = sii.invoice_id
+        WHERE si.status = 'Completed'
+        """ + invoice_filter + """
+        GROUP BY sii.product_name
+        ORDER BY total_quantity DESC, total_revenue DESC
+        LIMIT 10
+        """,
+        invoice_params
+    ).fetchall()
+
+    daily_sales = conn.execute(
+        """
+        SELECT
+            DATE(invoice_date) AS sales_day,
+            COUNT(*) AS invoice_count,
+            COALESCE(SUM(total), 0) AS revenue
+        FROM sales_invoices
+        WHERE status = 'Completed'
+        """ + invoice_filter + """
+        GROUP BY DATE(invoice_date)
+        ORDER BY sales_day DESC
+        LIMIT 30
+        """,
+        invoice_params
+    ).fetchall()
+
+    return render_template(
+        "sales_reports.html",
+        total_invoices=summary["total_invoices"] or 0,
+        gross_sales=gross_sales,
+        total_refunds=total_refunds,
+        net_sales=net_sales,
+        average_invoice=summary["average_invoice"] or 0,
+        top_products=top_products,
+        daily_sales=daily_sales,
+        start_date=start_date,
+        end_date=end_date
+    )
+
+
+@app.route("/sales-reports/export")
+@admin_required
+def export_sales_reports():
+    conn = get_db()
+
+    start_date = request.args.get("start_date", "").strip()
+    end_date = request.args.get("end_date", "").strip()
+
+    try:
+        if start_date:
+            datetime.strptime(start_date, "%Y-%m-%d")
+    except ValueError:
+        start_date = ""
+
+    try:
+        if end_date:
+            datetime.strptime(end_date, "%Y-%m-%d")
+    except ValueError:
+        end_date = ""
+
+    if start_date and end_date and start_date > end_date:
+        start_date = ""
+        end_date = ""
+
+    query = """
+        SELECT
+            si.invoice_number,
+            si.invoice_date,
+            c.name AS customer_name,
+            si.total
+        FROM sales_invoices si
+        JOIN customers c ON c.id = si.customer_id
+        WHERE si.status = 'Completed'
+    """
+
+    params = []
+
+    if start_date:
+        query += " AND DATE(si.invoice_date) >= DATE(?)"
+        params.append(start_date)
+
+    if end_date:
+        query += " AND DATE(si.invoice_date) <= DATE(?)"
+        params.append(end_date)
+
+    query += " ORDER BY si.invoice_date DESC, si.id DESC"
+
+    invoices = conn.execute(query, params).fetchall()
+
+    output = io.StringIO()
+    writer = csv.writer(output)
+
+    writer.writerow([
+        "Invoice Number",
+        "Invoice Date",
+        "Customer",
+        "Gross Sales"
+    ])
+
+    for invoice in invoices:
+        writer.writerow([
+            safe_csv_cell(invoice["invoice_number"]),
+            safe_csv_cell(invoice["invoice_date"]),
+            safe_csv_cell(invoice["customer_name"]),
+            invoice["total"]
+        ])
+
+    return Response(
+        output.getvalue(),
+        mimetype="text/csv",
+        headers={
+            "Content-Disposition":
+            "attachment; filename=stocktrack_sales_report.csv"
+        }
+    )
+
 @app.route("/purchase-orders", methods=["GET", "POST"])
 @admin_required
 def purchase_orders():

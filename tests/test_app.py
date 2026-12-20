@@ -4881,3 +4881,175 @@ def test_sales_return_rejects_zero_quantity(client):
 
         assert return_count == 0
         assert product["quantity"] == 40
+
+def test_admin_can_open_sales_reports(client):
+    setup_sales_data(client)
+
+    response = client.get("/sales-reports")
+
+    assert response.status_code == 200
+    assert b"Sales Reports" in response.data
+    assert b"Gross Sales" in response.data
+    assert b"Total Refunds" in response.data
+    assert b"Net Sales" in response.data
+    assert b"Total Invoices" in response.data
+    assert b"Average Invoice Value" in response.data
+
+
+def test_sales_reports_calculates_sales_and_refunds(client):
+    customer_id, product_id = setup_sales_data(client)
+
+    client.post(
+        "/sales",
+        data={
+            "customer_id": str(customer_id),
+            "invoice_date": "2026-12-20",
+            "notes": "",
+            "product_id": [str(product_id)],
+            "quantity": ["5"]
+        }
+    )
+
+    from app import get_db
+
+    with client.application.app_context():
+        conn = get_db()
+
+        invoice = conn.execute(
+            "SELECT id FROM sales_invoices WHERE customer_id = ?",
+            (customer_id,)
+        ).fetchone()
+
+        conn.execute(
+            """
+            INSERT INTO sales_returns
+            (return_number, invoice_id, reason, return_date, total_refund)
+            VALUES (?, ?, ?, ?, ?)
+            """,
+            ("RET-REPORT-001", invoice["id"], "Test refund", "2026-12-20", 100)
+        )
+        conn.commit()
+
+    response = client.get("/sales-reports")
+
+    assert response.status_code == 200
+    assert b"500.00" in response.data
+    assert b"100.00" in response.data
+    assert b"400.00" in response.data
+
+def test_sales_reports_date_filter(client):
+    customer_id, product_id = setup_sales_data(client)
+
+    client.post(
+        "/sales",
+        data={
+            "customer_id": str(customer_id),
+            "invoice_date": "2026-12-20",
+            "notes": "",
+            "product_id": [str(product_id)],
+            "quantity": ["5"]
+        }
+    )
+
+    response = client.get(
+        "/sales-reports?start_date=2026-12-20&end_date=2026-12-20"
+    )
+
+    assert response.status_code == 200
+    assert b"500.00" in response.data
+    assert b"Sales Test Product" in response.data
+
+    response = client.get(
+        "/sales-reports?start_date=2026-12-21&end_date=2026-12-22"
+    )
+
+    assert response.status_code == 200
+    assert b"Sales Test Product" not in response.data
+
+def test_sales_reports_excludes_cancelled_invoices(client):
+    customer_id, product_id = setup_sales_data(client)
+
+    client.post(
+        "/sales",
+        data={
+            "customer_id": str(customer_id),
+            "invoice_date": "2026-12-20",
+            "notes": "",
+            "product_id": [str(product_id)],
+            "quantity": ["5"]
+        }
+    )
+
+    from app import get_db
+
+    with client.application.app_context():
+        conn = get_db()
+        conn.execute(
+            """
+            UPDATE sales_invoices
+            SET status = 'Cancelled'
+            WHERE customer_id = ?
+            """,
+            (customer_id,)
+        )
+        conn.commit()
+
+    response = client.get("/sales-reports")
+
+    assert response.status_code == 200
+    assert b"Sales Test Product" not in response.data
+    assert b"500.00" not in response.data
+
+def test_admin_can_export_sales_reports_csv(client):
+    customer_id, product_id = setup_sales_data(client)
+
+    client.post(
+        "/sales",
+        data={
+            "customer_id": str(customer_id),
+            "invoice_date": "2026-12-20",
+            "notes": "",
+            "product_id": [str(product_id)],
+            "quantity": ["5"]
+        }
+    )
+
+    response = client.get("/sales-reports/export")
+
+    assert response.status_code == 200
+    assert response.mimetype == "text/csv"
+    assert b"Invoice Number" in response.data
+    assert b"Invoice Date" in response.data
+    assert b"Customer" in response.data
+    assert b"Gross Sales" in response.data
+    assert b"INV-000001" in response.data
+    assert b"Sales Test Customer" in response.data
+
+def test_staff_cannot_access_sales_reports(client):
+    from app import create_user, get_db
+
+    with client.application.app_context():
+        assert create_user(
+            "reports_staff",
+            "StaffPassword123!"
+        )
+
+        conn = get_db()
+        conn.execute(
+            "UPDATE users SET role = 'staff' WHERE username = ?",
+            ("reports_staff",)
+        )
+        conn.commit()
+
+    client.post(
+        "/login",
+        data={
+            "username": "reports_staff",
+            "password": "StaffPassword123!"
+        }
+    )
+
+    response = client.get("/sales-reports")
+
+    assert response.status_code == 302
+    assert "/" in response.location
