@@ -76,6 +76,8 @@ a {
     flex-direction: column;
     width: 238px;
     height: 100vh;
+    overflow-y: auto;
+    overflow-x: hidden;
     padding: 28px 16px 20px;
     background: var(--navy);
     color: #dbe4ff;

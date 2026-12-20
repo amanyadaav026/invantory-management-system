@@ -1,0 +1,196 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+
+    <title>Invoice {{ invoice.invoice_number }} | StockTrack</title>
+
+    <link
+        rel="stylesheet"
+        href="{{ url_for('static', filename='css/sales_invoice_detail.css') }}"
+    >
+</head>
+<body>
+
+    <div class="invoice-container">
+
+        <!-- Action Buttons -->
+        <div class="invoice-actions no-print">
+            <a href="{{ url_for('sales_management') }}" class="back-btn">
+                ← Back to Sales
+            </a>
+
+            <button onclick="window.print()" class="print-btn">
+                🖨 Print Invoice
+            </button>
+        </div>
+
+        <!-- Invoice Header -->
+        <header class="invoice-header">
+
+            <div>
+                <h1 class="brand-name">◆ StockTrack</h1>
+                <p class="brand-subtitle">
+                    Inventory Management System
+                </p>
+            </div>
+
+            <div class="invoice-heading">
+                <h2>TAX INVOICE</h2>
+
+                <p>
+                    Invoice No:
+                    <strong>{{ invoice.invoice_number }}</strong>
+                </p>
+
+                <p>
+                    Invoice Date:
+                    <strong>{{ invoice.invoice_date }}</strong>
+                </p>
+
+                <span class="status-badge">
+                    {{ invoice.status }}
+                </span>
+            </div>
+
+        </header>
+
+        <!-- Customer Information -->
+        <section class="invoice-info">
+
+            <div class="info-section">
+                <h3>Bill To</h3>
+
+                <p>
+                    <strong>{{ invoice.customer_name }}</strong>
+                </p>
+
+                {% if invoice.contact_person %}
+                    <p>Contact: {{ invoice.contact_person }}</p>
+                {% endif %}
+
+                {% if invoice.phone %}
+                    <p>Phone: {{ invoice.phone }}</p>
+                {% endif %}
+
+                {% if invoice.email %}
+                    <p>Email: {{ invoice.email }}</p>
+                {% endif %}
+
+                {% if invoice.address %}
+                    <p>Address: {{ invoice.address }}</p>
+                {% endif %}
+
+                {% if invoice.gst_number %}
+                    <p>GSTIN: {{ invoice.gst_number }}</p>
+                {% endif %}
+            </div>
+
+            <div class="info-section">
+                <h3>Invoice Details</h3>
+
+                <p>
+                    <strong>Invoice Number:</strong>
+                    {{ invoice.invoice_number }}
+                </p>
+
+                <p>
+                    <strong>Date:</strong>
+                    {{ invoice.invoice_date }}
+                </p>
+
+                <p>
+                    <strong>Status:</strong>
+                    {{ invoice.status }}
+                </p>
+            </div>
+
+        </section>
+
+        <!-- Invoice Items -->
+        <h3 class="items-heading">Invoice Items</h3>
+
+        <table class="invoice-table">
+
+            <thead>
+                <tr>
+                    <th>#</th>
+                    <th>Product</th>
+                    <th>Quantity</th>
+                    <th>Unit Price</th>
+                    <th>Amount</th>
+                </tr>
+            </thead>
+
+            <tbody>
+                {% for item in items %}
+                    <tr>
+                        <td>{{ loop.index }}</td>
+
+                        <td>
+                            {{ item.product_name }}
+                        </td>
+
+                        <td>
+                            {{ item.quantity }}
+                        </td>
+
+                        <td>
+                            ₹{{ "%.2f"|format(item.unit_price) }}
+                        </td>
+
+                        <td>
+                            ₹{{ "%.2f"|format(item.line_total) }}
+                        </td>
+                    </tr>
+                {% else %}
+                    <tr>
+                        <td colspan="5">
+                            No invoice items found.
+                        </td>
+                    </tr>
+                {% endfor %}
+            </tbody>
+
+        </table>
+
+        <!-- Invoice Totals -->
+        <div class="invoice-totals">
+
+            <div class="total-row">
+                <span>Subtotal</span>
+
+                <strong>
+                    ₹{{ "%.2f"|format(invoice.subtotal) }}
+                </strong>
+            </div>
+
+            <div class="total-row grand-total">
+                <span>Total Amount</span>
+
+                <strong>
+                    ₹{{ "%.2f"|format(invoice.total) }}
+                </strong>
+            </div>
+
+        </div>
+
+        <!-- Notes -->
+        {% if invoice.notes %}
+            <section class="invoice-notes">
+                <h3>Notes</h3>
+                <p>{{ invoice.notes }}</p>
+            </section>
+        {% endif %}
+
+        <!-- Footer -->
+        <footer class="invoice-footer">
+            <p><strong>Thank you for your business!</strong></p>
+            <p>Generated by StockTrack</p>
+        </footer>
+
+    </div>
+
+</body>
+</html>

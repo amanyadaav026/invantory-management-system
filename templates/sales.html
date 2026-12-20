@@ -1,0 +1,378 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+
+    <title>Sales & Billing | StockTrack</title>
+
+    <link
+        rel="stylesheet"
+        href="{{ url_for('static', filename='css/sales.css') }}"
+    >
+</head>
+<body>
+
+<div class="page-container">
+
+    <header class="topbar">
+        <a href="{{ url_for('home') }}" class="brand">◆ StockTrack</a>
+        <a href="{{ url_for('home') }}" class="back-link">← Dashboard</a>
+    </header>
+
+    <main class="main-content">
+
+        <section class="page-heading">
+            <div>
+                <p class="eyebrow">INVENTORY OPERATIONS</p>
+                <h1>Sales & Billing</h1>
+                <p class="subtitle">
+                    Create customer invoices and manage sales transactions.
+                </p>
+            </div>
+        </section>
+
+        {% with messages = get_flashed_messages(with_categories=true) %}
+            {% if messages %}
+                <div class="flash-container">
+                    {% for category, message in messages %}
+                        <div class="flash-message {{ category }}">
+                            {{ message }}
+                        </div>
+                    {% endfor %}
+                </div>
+            {% endif %}
+        {% endwith %}
+
+        <section class="form-card">
+
+            <div class="section-heading">
+                <div>
+                    <h2>Create Sales Invoice</h2>
+                    <p>Select a customer and add products to the invoice.</p>
+                </div>
+            </div>
+
+            {% if customers and products %}
+
+            <form
+                method="POST"
+                action="{{ url_for('sales_management') }}"
+                id="sales-form"
+            >
+
+                <input
+                    type="hidden"
+                    name="csrf_token"
+                    value="{{ csrf_token() }}"
+                >
+
+                <div class="form-grid">
+
+                    <div class="form-group">
+                        <label for="customer_id">Customer *</label>
+                        <select id="customer_id" name="customer_id" required>
+                            <option value="">Select customer</option>
+                            {% for customer in customers %}
+                                <option value="{{ customer.id }}">
+                                    {{ customer.name }}
+                                </option>
+                            {% endfor %}
+                        </select>
+                    </div>
+
+                    <div class="form-group">
+                        <label for="invoice_date">Invoice Date *</label>
+                        <input
+                            type="date"
+                            id="invoice_date"
+                            name="invoice_date"
+                            value="{{ today }}"
+                            required
+                        >
+                    </div>
+
+                    <div class="form-group full-width">
+                        <label for="notes">Notes</label>
+                        <textarea
+                            id="notes"
+                            name="notes"
+                            maxlength="1000"
+                            rows="3"
+                            placeholder="Additional invoice details..."
+                        ></textarea>
+                    </div>
+
+                </div>
+
+                <div class="items-heading">
+                    <div>
+                        <h3>Sales Items</h3>
+                        <p>Add products and specify their quantities.</p>
+                    </div>
+
+                    <button
+                        type="button"
+                        class="secondary-btn"
+                        id="add-item"
+                    >
+                        + Add Product
+                    </button>
+                </div>
+
+                <div id="sales-items">
+
+                    <div class="sales-item">
+
+                        <div class="form-group product-field">
+                            <label>Product *</label>
+                            <select name="product_id" required>
+                                <option value="">Select product</option>
+                                {% for product in products %}
+                                    <option
+                                        value="{{ product.id }}"
+                                        data-price="{{ product.price }}"
+                                        data-stock="{{ product.quantity }}"
+                                    >
+                                        {{ product.name }} — Stock: {{ product.quantity }}
+                                    </option>
+                                {% endfor %}
+                            </select>
+                        </div>
+
+                        <div class="form-group quantity-field">
+                            <label>Quantity *</label>
+                            <input
+                                type="number"
+                                name="quantity"
+                                min="1"
+                                step="1"
+                                placeholder="Quantity"
+                                required
+                            >
+                        </div>
+
+                        <div class="form-group price-field">
+                            <label>Unit Price</label>
+                            <input
+                                type="text"
+                                class="unit-price"
+                                value="₹0.00"
+                                readonly
+                            >
+                        </div>
+
+                        <button
+                            type="button"
+                            class="remove-item"
+                            disabled
+                            aria-label="Remove product"
+                        >
+                            Remove
+                        </button>
+
+                    </div>
+
+                </div>
+
+                <div class="total-section">
+                    <span>Estimated Invoice Total</span>
+                    <strong id="invoice-total">₹0.00</strong>
+                </div>
+
+                <div class="form-actions">
+                    <button type="reset" class="cancel-btn">
+                        Reset
+                    </button>
+
+                    <button type="submit" class="primary-btn">
+                        Create Invoice
+                    </button>
+                </div>
+
+                <p class="form-note">
+                    Creating an invoice automatically deducts sold quantities
+                    from available inventory and records stock movements.
+                </p>
+
+            </form>
+
+            {% elif not customers %}
+                <div class="empty-state">
+                    <h3>No Active Customers</h3>
+                    <p>Add or activate a customer before creating an invoice.</p>
+                    <a href="{{ url_for('customer_management') }}">
+                        Manage Customers
+                    </a>
+                </div>
+
+            {% else %}
+                <div class="empty-state">
+                    <h3>No Products In Stock</h3>
+                    <p>Add stock before creating a sales invoice.</p>
+                    <a href="{{ url_for('home') }}">Go to Dashboard</a>
+                </div>
+            {% endif %}
+
+        </section>
+
+        <section class="orders-card">
+
+            <div class="section-heading">
+                <div>
+                    <h2>Sales History</h2>
+                    <p>Previously generated customer invoices.</p>
+                </div>
+
+                <span class="order-count">
+                    {{ invoices|length }} Invoices
+                </span>
+            </div>
+
+            {% if invoices %}
+
+            <div class="table-wrapper">
+                <table>
+                    <thead>
+                        <tr>
+                            <th>Invoice Number</th>
+                            <th>Customer</th>
+                            <th>Invoice Date</th>
+                            <th>Total</th>
+                            <th>Status</th>
+                            <th>Action</th>
+                        </tr>
+                    </thead>
+
+                    <tbody>
+                        {% for invoice in invoices %}
+                        <tr>
+                            <td class="po-number">
+                                {{ invoice.invoice_number }}
+                            </td>
+
+                            <td>{{ invoice.customer_name }}</td>
+
+                            <td>{{ invoice.invoice_date }}</td>
+
+                            <td class="amount">
+                                ₹{{ "%.2f"|format(invoice.total) }}
+                            </td>
+
+                            <td>
+                                <span class="status-badge {{ invoice.status|lower }}">
+                                    {{ invoice.status }}
+                                </span>
+                            </td>
+
+                            <td>
+                                <a
+                                    href="{{ url_for('view_sales_invoice', invoice_id=invoice.id) }}"
+                                    class="primary-btn"
+                                >
+                                    View Invoice
+                                </a>
+                            </td>
+                        </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+
+            {% else %}
+                <div class="empty-state">
+                    <h3>No Sales Yet</h3>
+                    <p>Your created invoices will appear here.</p>
+                </div>
+            {% endif %}
+
+        </section>
+
+    </main>
+
+</div>
+
+<script>
+    const itemsContainer = document.getElementById("sales-items");
+    const addItemButton = document.getElementById("add-item");
+    const totalElement = document.getElementById("invoice-total");
+
+    function updateTotals() {
+        let total = 0;
+
+        if (!itemsContainer) return;
+
+        itemsContainer.querySelectorAll(".sales-item").forEach(item => {
+            const select = item.querySelector('select[name="product_id"]');
+            const quantityInput = item.querySelector('input[name="quantity"]');
+            const priceInput = item.querySelector(".unit-price");
+
+            const option = select.selectedOptions[0];
+            const price = Number(option.dataset.price || 0);
+            const quantity = Number(quantityInput.value || 0);
+
+            priceInput.value = "₹" + price.toFixed(2);
+
+            if (quantity > 0 && Number.isFinite(price)) {
+                total += price * quantity;
+            }
+        });
+
+        totalElement.textContent = "₹" + total.toFixed(2);
+    }
+
+    if (itemsContainer && addItemButton) {
+
+        addItemButton.addEventListener("click", function () {
+
+            if (itemsContainer.children.length >= 100) {
+                alert("Maximum 100 products are allowed per invoice.");
+                return;
+            }
+
+            const firstItem = itemsContainer.querySelector(".sales-item");
+            const newItem = firstItem.cloneNode(true);
+
+            newItem.querySelectorAll("input").forEach(input => {
+                input.value = input.classList.contains("unit-price")
+                    ? "₹0.00"
+                    : "";
+            });
+
+            newItem.querySelectorAll("select").forEach(select => {
+                select.selectedIndex = 0;
+            });
+
+            newItem.querySelector(".remove-item").disabled = false;
+
+            itemsContainer.appendChild(newItem);
+            updateTotals();
+        });
+
+        itemsContainer.addEventListener("input", updateTotals);
+        itemsContainer.addEventListener("change", updateTotals);
+
+        itemsContainer.addEventListener("click", function (event) {
+            if (event.target.classList.contains("remove-item")) {
+                const item = event.target.closest(".sales-item");
+
+                if (itemsContainer.children.length > 1) {
+                    item.remove();
+                    updateTotals();
+                }
+            }
+        });
+
+        document.getElementById("sales-form").addEventListener(
+            "reset",
+            function () {
+                setTimeout(updateTotals, 0);
+            }
+        );
+
+        updateTotals();
+    }
+</script>
+
+</body>
+</html>

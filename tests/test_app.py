@@ -3956,3 +3956,521 @@ def test_purchase_order_rejects_duplicate_products(client):
 
         assert orders == 0
         assert items == 0
+
+# ==========================================
+# Customer Management Tests
+# ==========================================
+
+def test_admin_can_open_customer_management(client):
+    login_as_supplier_admin(client)
+
+    response = client.get("/customers")
+
+    assert response.status_code == 200
+    assert b"Customer Management" in response.data
+
+
+def test_admin_can_create_customer(client):
+    login_as_supplier_admin(client)
+
+    from app import get_db
+
+    response = client.post(
+        "/customers",
+        data={
+            "name": "ABC Customer",
+            "contact_person": "Rahul",
+            "phone": "9876543210",
+            "email": "abc@example.com",
+            "gst_number": "GST12345",
+            "address": "Moradabad",
+            "notes": "Regular customer"
+        }
+    )
+
+    assert response.status_code == 302
+
+    with client.application.app_context():
+        conn = get_db()
+        customer = conn.execute(
+            "SELECT * FROM customers WHERE name = ?",
+            ("ABC Customer",)
+        ).fetchone()
+
+        assert customer is not None
+        assert customer["contact_person"] == "Rahul"
+        assert customer["is_active"] == 1
+
+
+def test_customer_name_is_required(client):
+    login_as_supplier_admin(client)
+
+    from app import get_db
+
+    response = client.post(
+        "/customers",
+        data={"name": ""}
+    )
+
+    assert response.status_code == 302
+
+    with client.application.app_context():
+        conn = get_db()
+        count = conn.execute(
+            "SELECT COUNT(*) FROM customers"
+        ).fetchone()[0]
+
+        assert count == 0
+
+
+def test_admin_can_search_customers(client):
+    login_as_supplier_admin(client)
+
+    client.post(
+        "/customers",
+        data={
+            "name": "SearchTest Customer",
+            "phone": "9876543210"
+        }
+    )
+
+    response = client.get("/customers?search=SearchTest")
+
+    assert response.status_code == 200
+    assert b"SearchTest Customer" in response.data
+
+
+def test_admin_can_edit_customer(client):
+    login_as_supplier_admin(client)
+
+    from app import get_db
+
+    with client.application.app_context():
+        conn = get_db()
+        cursor = conn.execute(
+            "INSERT INTO customers (name) VALUES (?)",
+            ("Old Customer",)
+        )
+        customer_id = cursor.lastrowid
+        conn.commit()
+
+    response = client.post(
+        f"/customers/edit/{customer_id}",
+        data={
+            "name": "Updated Customer",
+            "contact_person": "Amit",
+            "phone": "9999999999",
+            "email": "updated@example.com",
+            "gst_number": "GST999",
+            "address": "Delhi",
+            "notes": "Updated details"
+        }
+    )
+
+    assert response.status_code == 302
+
+    with client.application.app_context():
+        conn = get_db()
+        customer = conn.execute(
+            "SELECT * FROM customers WHERE id = ?",
+            (customer_id,)
+        ).fetchone()
+
+        assert customer["name"] == "Updated Customer"
+        assert customer["phone"] == "9999999999"
+
+
+def test_admin_can_toggle_customer_status(client):
+    login_as_supplier_admin(client)
+
+    from app import get_db
+
+    with client.application.app_context():
+        conn = get_db()
+        cursor = conn.execute(
+            "INSERT INTO customers (name) VALUES (?)",
+            ("Status Customer",)
+        )
+        customer_id = cursor.lastrowid
+        conn.commit()
+
+    response = client.post(
+        f"/customers/toggle/{customer_id}"
+    )
+
+    assert response.status_code == 302
+
+    with client.application.app_context():
+        conn = get_db()
+        customer = conn.execute(
+            "SELECT is_active FROM customers WHERE id = ?",
+            (customer_id,)
+        ).fetchone()
+
+        assert customer["is_active"] == 0
+
+
+def test_staff_cannot_access_customer_management(client):
+    from app import create_user, get_db
+
+    with client.application.app_context():
+        assert create_user("customer_staff", "StaffPassword123!")
+
+        conn = get_db()
+        conn.execute(
+            "UPDATE users SET role = 'staff' WHERE username = ?",
+            ("customer_staff",)
+        )
+        conn.commit()
+
+    client.post(
+        "/login",
+        data={
+            "username": "customer_staff",
+            "password": "StaffPassword123!"
+        }
+    )
+
+    response = client.get("/customers")
+
+    assert response.status_code == 302
+    assert "/" in response.location
+
+def setup_sales_data(client):
+    login_as_supplier_admin(client)
+
+    from app import get_db
+
+    with client.application.app_context():
+        conn = get_db()
+
+        customer_cursor = conn.execute(
+            """
+            INSERT INTO customers (name)
+            VALUES (?)
+            """,
+            ("Sales Test Customer",)
+        )
+        customer_id = customer_cursor.lastrowid
+
+        product_cursor = conn.execute(
+            """
+            INSERT INTO products (name, category, quantity, price)
+            VALUES (?, ?, ?, ?)
+            """,
+            ("Sales Test Product", "Electronics", 50, 100)
+        )
+        product_id = product_cursor.lastrowid
+
+        conn.commit()
+
+    return customer_id, product_id
+
+def test_admin_can_open_sales_management(client):
+    setup_sales_data(client)
+
+    response = client.get("/sales")
+
+    assert response.status_code == 200
+    assert b"Sales" in response.data
+    assert b"Sales Test Customer" in response.data
+
+def test_admin_can_create_sales_invoice(client):
+    customer_id, product_id = setup_sales_data(client)
+
+    response = client.post(
+        "/sales",
+        data={
+            "customer_id": str(customer_id),
+            "invoice_date": "2026-12-20",
+            "notes": "Test invoice",
+            "product_id": [str(product_id)],
+            "quantity": ["5"]
+        }
+    )
+
+    assert response.status_code == 302
+
+    from app import get_db
+
+    with client.application.app_context():
+        conn = get_db()
+
+        product = conn.execute(
+            "SELECT quantity FROM products WHERE id = ?",
+            (product_id,)
+        ).fetchone()
+
+        invoice = conn.execute(
+            "SELECT * FROM sales_invoices WHERE customer_id = ?",
+            (customer_id,)
+        ).fetchone()
+
+        item = conn.execute(
+            "SELECT * FROM sales_invoice_items WHERE invoice_id = ?",
+            (invoice["id"],)
+        ).fetchone()
+
+        assert product["quantity"] == 45
+        assert invoice["invoice_number"] == "INV-000001"
+        assert invoice["total"] == 500
+        assert item["quantity"] == 5
+        assert item["unit_price"] == 100
+
+def test_sales_invoice_records_stock_movement(client):
+    customer_id, product_id = setup_sales_data(client)
+
+    client.post(
+        "/sales",
+        data={
+            "customer_id": str(customer_id),
+            "invoice_date": "2026-12-20",
+            "notes": "",
+            "product_id": [str(product_id)],
+            "quantity": ["3"]
+        }
+    )
+
+    from app import get_db
+
+    with client.application.app_context():
+        conn = get_db()
+
+        movement = conn.execute(
+            """
+            SELECT *
+            FROM stock_movements
+            WHERE product_id = ? AND action = 'Sale'
+            """,
+            (product_id,)
+        ).fetchone()
+
+        assert movement is not None
+        assert movement["quantity_change"] == -3
+        assert movement["previous_quantity"] == 50
+        assert movement["new_quantity"] == 47
+
+def test_sales_invoice_rejects_insufficient_stock(client):
+    customer_id, product_id = setup_sales_data(client)
+
+    response = client.post(
+        "/sales",
+        data={
+            "customer_id": str(customer_id),
+            "invoice_date": "2026-12-20",
+            "notes": "",
+            "product_id": [str(product_id)],
+            "quantity": ["60"]
+        }
+    )
+
+    assert response.status_code == 302
+
+    from app import get_db
+
+    with client.application.app_context():
+        conn = get_db()
+
+        product = conn.execute(
+            "SELECT quantity FROM products WHERE id = ?",
+            (product_id,)
+        ).fetchone()
+
+        invoice_count = conn.execute(
+            "SELECT COUNT(*) FROM sales_invoices"
+        ).fetchone()[0]
+
+        assert product["quantity"] == 50
+        assert invoice_count == 0
+
+def test_sales_invoice_rejects_duplicate_products(client):
+    customer_id, product_id = setup_sales_data(client)
+
+    response = client.post(
+        "/sales",
+        data={
+            "customer_id": str(customer_id),
+            "invoice_date": "2026-12-20",
+            "notes": "",
+            "product_id": [
+                str(product_id),
+                str(product_id)
+            ],
+            "quantity": ["2", "3"]
+        }
+    )
+
+    assert response.status_code == 302
+
+    from app import get_db
+
+    with client.application.app_context():
+        conn = get_db()
+
+        invoice_count = conn.execute(
+            "SELECT COUNT(*) FROM sales_invoices"
+        ).fetchone()[0]
+
+        product = conn.execute(
+            "SELECT quantity FROM products WHERE id = ?",
+            (product_id,)
+        ).fetchone()
+
+        assert invoice_count == 0
+        assert product["quantity"] == 50
+
+def test_sales_invoice_rejects_inactive_customer(client):
+    customer_id, product_id = setup_sales_data(client)
+
+    from app import get_db
+
+    with client.application.app_context():
+        conn = get_db()
+        conn.execute(
+            "UPDATE customers SET is_active = 0 WHERE id = ?",
+            (customer_id,)
+        )
+        conn.commit()
+
+    response = client.post(
+        "/sales",
+        data={
+            "customer_id": str(customer_id),
+            "invoice_date": "2026-12-20",
+            "notes": "",
+            "product_id": [str(product_id)],
+            "quantity": ["2"]
+        }
+    )
+
+    assert response.status_code == 302
+
+    with client.application.app_context():
+        conn = get_db()
+        invoice_count = conn.execute(
+            "SELECT COUNT(*) FROM sales_invoices"
+        ).fetchone()[0]
+
+        assert invoice_count == 0
+
+def test_staff_cannot_access_sales_management(client):
+    from app import create_user, get_db
+
+    with client.application.app_context():
+        assert create_user(
+            "sales_staff",
+            "StaffPassword123!"
+        )
+
+        conn = get_db()
+        conn.execute(
+            "UPDATE users SET role = 'staff' WHERE username = ?",
+            ("sales_staff",)
+        )
+        conn.commit()
+
+    client.post(
+        "/login",
+        data={
+            "username": "sales_staff",
+            "password": "StaffPassword123!"
+        }
+    )
+
+    response = client.get("/sales")
+
+    assert response.status_code == 302
+    assert "/" in response.location
+
+def test_admin_can_view_sales_invoice(client):
+    customer_id, product_id = setup_sales_data(client)
+
+    client.post(
+        "/sales",
+        data={
+            "customer_id": str(customer_id),
+            "invoice_date": "2026-12-20",
+            "notes": "Invoice detail test",
+            "product_id": [str(product_id)],
+            "quantity": ["5"]
+        }
+    )
+
+    from app import get_db
+
+    with client.application.app_context():
+        conn = get_db()
+
+        invoice = conn.execute(
+            "SELECT id FROM sales_invoices WHERE customer_id = ?",
+            (customer_id,)
+        ).fetchone()
+
+        invoice_id = invoice["id"]
+
+    response = client.get(f"/sales/{invoice_id}")
+
+    assert response.status_code == 200
+    assert b"INV-000001" in response.data
+    assert b"Sales Test Customer" in response.data
+    assert b"Sales Test Product" in response.data
+    assert b"Invoice detail test" in response.data
+
+
+def test_sales_invoice_detail_rejects_nonexistent_invoice(client):
+    setup_sales_data(client)
+
+    response = client.get("/sales/99999")
+
+    assert response.status_code == 302
+    assert "/sales" in response.location
+
+
+def test_staff_cannot_view_sales_invoice(client):
+    customer_id, product_id = setup_sales_data(client)
+
+    client.post(
+        "/sales",
+        data={
+            "customer_id": str(customer_id),
+            "invoice_date": "2026-12-20",
+            "notes": "",
+            "product_id": [str(product_id)],
+            "quantity": ["2"]
+        }
+    )
+
+    from app import get_db, create_user
+
+    with client.application.app_context():
+        conn = get_db()
+
+        invoice = conn.execute(
+            "SELECT id FROM sales_invoices"
+        ).fetchone()
+
+        invoice_id = invoice["id"]
+
+        assert create_user(
+            "invoice_staff",
+            "StaffPassword123!"
+        )
+
+        conn.execute(
+            "UPDATE users SET role = 'staff' WHERE username = ?",
+            ("invoice_staff",)
+        )
+        conn.commit()
+
+    client.post(
+        "/login",
+        data={
+            "username": "invoice_staff",
+            "password": "StaffPassword123!"
+        }
+    )
+
+    response = client.get(f"/sales/{invoice_id}")
+
+    assert response.status_code == 302
+    assert "/" in response.location

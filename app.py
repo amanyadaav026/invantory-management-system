@@ -361,6 +361,29 @@ def init_db():
             ON suppliers(name)
         """)
 
+        # Create customers table
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS customers (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                name TEXT NOT NULL,
+                contact_person TEXT,
+                phone TEXT,
+                email TEXT,
+                address TEXT,
+                gst_number TEXT,
+                notes TEXT,
+                is_active INTEGER NOT NULL DEFAULT 1
+                    CHECK (is_active IN (0, 1)),
+                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+            )
+        """)
+
+        conn.execute("""
+            CREATE INDEX IF NOT EXISTS idx_customers_name
+            ON customers(name)
+        """)
+
         # Create purchase orders table
         conn.execute("""
             CREATE TABLE IF NOT EXISTS purchase_orders (
@@ -429,6 +452,64 @@ def init_db():
         conn.execute("""
             CREATE INDEX IF NOT EXISTS idx_purchase_order_items_order
             ON purchase_order_items(purchase_order_id)
+        """)
+
+                # Create sales invoices table
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS sales_invoices (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                invoice_number TEXT UNIQUE,
+                customer_id INTEGER NOT NULL,
+                status TEXT NOT NULL DEFAULT 'Completed'
+                    CHECK (
+                        status IN ('Completed', 'Cancelled')
+                    ),
+                invoice_date TEXT NOT NULL DEFAULT CURRENT_DATE,
+                notes TEXT,
+                subtotal REAL NOT NULL DEFAULT 0
+                    CHECK (subtotal >= 0),
+                total REAL NOT NULL DEFAULT 0
+                    CHECK (total >= 0),
+                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                FOREIGN KEY (customer_id)
+                    REFERENCES customers(id) ON DELETE RESTRICT
+            )
+        """)
+
+        # Create sales invoice items table
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS sales_invoice_items (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                invoice_id INTEGER NOT NULL,
+                product_id INTEGER,
+                product_name TEXT NOT NULL,
+                quantity INTEGER NOT NULL
+                    CHECK (quantity > 0),
+                unit_price REAL NOT NULL
+                    CHECK (unit_price >= 0),
+                line_total REAL NOT NULL
+                    CHECK (line_total >= 0),
+                FOREIGN KEY (invoice_id)
+                    REFERENCES sales_invoices(id) ON DELETE CASCADE,
+                FOREIGN KEY (product_id)
+                    REFERENCES products(id) ON DELETE SET NULL
+            )
+        """)
+
+        conn.execute("""
+            CREATE INDEX IF NOT EXISTS idx_sales_invoices_customer
+            ON sales_invoices(customer_id)
+        """)
+
+        conn.execute("""
+            CREATE INDEX IF NOT EXISTS idx_sales_invoices_date
+            ON sales_invoices(invoice_date DESC)
+        """)
+
+        conn.execute("""
+            CREATE INDEX IF NOT EXISTS idx_sales_invoice_items_invoice
+            ON sales_invoice_items(invoice_id)
         """)
 
         conn.commit()
@@ -1036,6 +1117,527 @@ def toggle_supplier_status(supplier_id):
         flash("Unable to update supplier status.", "error")
 
     return redirect(url_for("supplier_management"))
+
+@app.route("/customers", methods=["GET", "POST"])
+@admin_required
+def customer_management():
+    conn = get_db()
+
+    if request.method == "POST":
+        name = request.form.get("name", "").strip()
+        contact_person = request.form.get("contact_person", "").strip()
+        phone = request.form.get("phone", "").strip()
+        email = request.form.get("email", "").strip()
+        address = request.form.get("address", "").strip()
+        gst_number = request.form.get("gst_number", "").strip().upper()
+        notes = request.form.get("notes", "").strip()
+
+        if not name or len(name) > 100:
+            flash(
+                "Customer name is required and must not exceed 100 characters.",
+                "error"
+            )
+
+        elif len(contact_person) > 100:
+            flash("Contact person name is too long.", "error")
+
+        elif len(phone) > 20:
+            flash("Phone number must not exceed 20 characters.", "error")
+
+        elif len(email) > 120:
+            flash("Email must not exceed 120 characters.", "error")
+
+        elif len(address) > 500:
+            flash("Address must not exceed 500 characters.", "error")
+
+        elif len(gst_number) > 20:
+            flash("GST number must not exceed 20 characters.", "error")
+
+        elif len(notes) > 1000:
+            flash("Notes must not exceed 1000 characters.", "error")
+
+        else:
+            try:
+                conn.execute(
+                    """
+                    INSERT INTO customers (
+                        name, contact_person, phone, email,
+                        address, gst_number, notes
+                    )
+                    VALUES (?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        name, contact_person, phone, email,
+                        address, gst_number, notes
+                    )
+                )
+
+                log_activity(
+                    conn,
+                    "Customer Created",
+                    f"Created customer: {name}"
+                )
+
+                conn.commit()
+                flash("Customer created successfully.", "success")
+
+            except sqlite3.Error:
+                conn.rollback()
+                app.logger.exception("Customer creation failed.")
+                flash("Unable to create customer. Please try again.", "error")
+
+        return redirect(url_for("customer_management"))
+
+    search = request.args.get("search", "").strip()[:100]
+
+    customers = conn.execute(
+        """
+        SELECT *
+        FROM customers
+        WHERE name LIKE ?
+           OR contact_person LIKE ?
+           OR phone LIKE ?
+           OR gst_number LIKE ?
+        ORDER BY is_active DESC, name COLLATE NOCASE
+        """,
+        tuple([f"%{search}%"] * 4)
+    ).fetchall()
+
+    return render_template(
+        "customers.html",
+        customers=customers,
+        search=search
+    )
+
+@app.route("/customers/edit/<int:customer_id>", methods=["POST"])
+@admin_required
+def edit_customer(customer_id):
+    conn = get_db()
+
+    name = request.form.get("name", "").strip()
+    contact_person = request.form.get("contact_person", "").strip()
+    phone = request.form.get("phone", "").strip()
+    email = request.form.get("email", "").strip()
+    address = request.form.get("address", "").strip()
+    gst_number = request.form.get("gst_number", "").strip().upper()
+    notes = request.form.get("notes", "").strip()
+
+    if (
+        not name
+        or len(name) > 100
+        or len(contact_person) > 100
+        or len(phone) > 20
+        or len(email) > 120
+        or len(address) > 500
+        or len(gst_number) > 20
+        or len(notes) > 1000
+    ):
+        flash("Invalid customer details. Please check the fields.", "error")
+        return redirect(url_for("customer_management"))
+
+    try:
+        customer = conn.execute(
+            "SELECT id FROM customers WHERE id = ?",
+            (customer_id,)
+        ).fetchone()
+
+        if customer is None:
+            flash("Customer not found.", "error")
+            return redirect(url_for("customer_management"))
+
+        conn.execute(
+            """
+            UPDATE customers
+            SET name = ?,
+                contact_person = ?,
+                phone = ?,
+                email = ?,
+                address = ?,
+                gst_number = ?,
+                notes = ?,
+                updated_at = CURRENT_TIMESTAMP
+            WHERE id = ?
+            """,
+            (
+                name, contact_person, phone, email,
+                address, gst_number, notes, customer_id
+            )
+        )
+
+        log_activity(
+            conn,
+            "Customer Updated",
+            f"Updated customer: {name}"
+        )
+
+        conn.commit()
+        flash("Customer updated successfully.", "success")
+
+    except sqlite3.Error:
+        conn.rollback()
+        app.logger.exception("Customer update failed.")
+        flash("Unable to update customer.", "error")
+
+    return redirect(url_for("customer_management"))
+
+@app.route("/customers/toggle/<int:customer_id>", methods=["POST"])
+@admin_required
+def toggle_customer_status(customer_id):
+    conn = get_db()
+
+    try:
+        customer = conn.execute(
+            "SELECT name, is_active FROM customers WHERE id = ?",
+            (customer_id,)
+        ).fetchone()
+
+        if customer is None:
+            flash("Customer not found.", "error")
+            return redirect(url_for("customer_management"))
+
+        new_status = 0 if customer["is_active"] else 1
+
+        conn.execute(
+            """
+            UPDATE customers
+            SET is_active = ?,
+                updated_at = CURRENT_TIMESTAMP
+            WHERE id = ?
+            """,
+            (new_status, customer_id)
+        )
+
+        action = (
+            "Customer Activated"
+            if new_status
+            else "Customer Deactivated"
+        )
+
+        log_activity(
+            conn,
+            action,
+            f"{action}: {customer['name']}"
+        )
+
+        conn.commit()
+
+        flash(
+            "Customer activated successfully."
+            if new_status
+            else "Customer deactivated successfully.",
+            "success"
+        )
+
+    except sqlite3.Error:
+        conn.rollback()
+        app.logger.exception("Customer status update failed.")
+        flash("Unable to update customer status.", "error")
+
+    return redirect(url_for("customer_management"))
+
+@app.route("/sales", methods=["GET", "POST"])
+@admin_required
+def sales_management():
+    conn = get_db()
+
+    if request.method == "POST":
+        customer_id = request.form.get("customer_id", "").strip()
+        product_ids = request.form.getlist("product_id")
+        quantities = request.form.getlist("quantity")
+        invoice_date = request.form.get("invoice_date", "").strip()
+        notes = request.form.get("notes", "").strip()
+
+        try:
+            customer_id = int(customer_id)
+
+            if (
+                not product_ids
+                or len(product_ids) != len(quantities)
+                or len(product_ids) > 100
+                or len(notes) > 1000
+            ):
+                raise ValueError
+
+            customer = conn.execute(
+                """
+                SELECT id, name
+                FROM customers
+                WHERE id = ? AND is_active = 1
+                """,
+                (customer_id,)
+            ).fetchone()
+
+            if customer is None:
+                raise ValueError
+
+            parsed_date = datetime.strptime(
+                invoice_date, "%Y-%m-%d"
+            ).date()
+
+            if parsed_date.isoformat() != invoice_date:
+                raise ValueError
+
+            items = []
+            seen_product_ids = set()
+
+            conn.execute("BEGIN IMMEDIATE")
+
+            for product_id, quantity in zip(
+                product_ids, quantities
+            ):
+                product_id = int(product_id)
+                quantity = int(quantity)
+
+                if (
+                    product_id <= 0
+                    or quantity <= 0
+                    or product_id in seen_product_ids
+                ):
+                    raise ValueError
+
+                seen_product_ids.add(product_id)
+
+                product = conn.execute(
+                    """
+                    SELECT id, name, price, quantity
+                    FROM products
+                    WHERE id = ?
+                    """,
+                    (product_id,)
+                ).fetchone()
+
+                if product is None:
+                    raise ValueError
+
+                if (
+                    not math.isfinite(product["price"])
+                    or product["price"] < 0
+                    or quantity > product["quantity"]
+                ):
+                    raise ValueError
+
+                unit_price = round(product["price"], 2)
+                line_total = round(quantity * unit_price, 2)
+
+                items.append({
+                    "id": product["id"],
+                    "name": product["name"],
+                    "quantity": quantity,
+                    "unit_price": unit_price,
+                    "line_total": line_total
+                })
+
+            subtotal = round(
+                sum(item["line_total"] for item in items),
+                2
+            )
+
+            cursor = conn.execute(
+                """
+                INSERT INTO sales_invoices (
+                    customer_id, status, invoice_date,
+                    notes, subtotal, total
+                )
+                VALUES (?, 'Completed', ?, ?, ?, ?)
+                """,
+                (
+                    customer_id,
+                    invoice_date,
+                    notes,
+                    subtotal,
+                    subtotal
+                )
+            )
+
+            invoice_id = cursor.lastrowid
+            invoice_number = f"INV-{invoice_id:06d}"
+
+            conn.execute(
+                """
+                UPDATE sales_invoices
+                SET invoice_number = ?
+                WHERE id = ?
+                """,
+                (invoice_number, invoice_id)
+            )
+
+            for item in items:
+                previous_quantity = conn.execute(
+                    """
+                    SELECT quantity
+                    FROM products
+                    WHERE id = ?
+                    """,
+                    (item["id"],)
+                ).fetchone()["quantity"]
+
+                new_quantity = (
+                    previous_quantity - item["quantity"]
+                )
+
+                if new_quantity < 0:
+                    raise ValueError
+
+                conn.execute(
+                    """
+                    UPDATE products
+                    SET quantity = ?
+                    WHERE id = ?
+                    """,
+                    (new_quantity, item["id"])
+                )
+
+                conn.execute(
+                    """
+                    INSERT INTO sales_invoice_items (
+                        invoice_id, product_id, product_name,
+                        quantity, unit_price, line_total
+                    )
+                    VALUES (?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        invoice_id,
+                        item["id"],
+                        item["name"],
+                        item["quantity"],
+                        item["unit_price"],
+                        item["line_total"]
+                    )
+                )
+
+                conn.execute(
+                    """
+                    INSERT INTO stock_movements (
+                        product_id, original_product_id,
+                        product_name, action, quantity_change,
+                        previous_quantity, new_quantity
+                    )
+                    VALUES (?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        item["id"],
+                        item["id"],
+                        item["name"],
+                        "Sale",
+                        -item["quantity"],
+                        previous_quantity,
+                        new_quantity
+                    )
+                )
+
+            log_activity(
+                conn,
+                "Sales Invoice Created",
+                (
+                    f"Created {invoice_number} for "
+                    f"{customer['name']}. Total: {subtotal:.2f}."
+                )
+            )
+
+            conn.commit()
+
+            flash(
+                f"Invoice {invoice_number} created successfully.",
+                "success"
+            )
+
+        except (ValueError, TypeError, OverflowError):
+            conn.rollback()
+            flash(
+                "Invalid invoice details or insufficient stock.",
+                "error"
+            )
+
+        except sqlite3.Error:
+            conn.rollback()
+            app.logger.exception("Sales invoice creation failed.")
+            flash("Unable to create sales invoice.", "error")
+
+        return redirect(url_for("sales_management"))
+
+    customers = conn.execute(
+        """
+        SELECT id, name
+        FROM customers
+        WHERE is_active = 1
+        ORDER BY name COLLATE NOCASE
+        """
+    ).fetchall()
+
+    products = conn.execute(
+        """
+        SELECT id, name, sku, price, quantity
+        FROM products
+        WHERE quantity > 0
+        ORDER BY name COLLATE NOCASE
+        """
+    ).fetchall()
+
+    invoices = conn.execute(
+        """
+        SELECT
+            si.*,
+            c.name AS customer_name
+        FROM sales_invoices si
+        JOIN customers c ON c.id = si.customer_id
+        ORDER BY si.id DESC
+        LIMIT 100
+        """
+    ).fetchall()
+
+    return render_template(
+        "sales.html",
+        customers=customers,
+        products=products,
+        invoices=invoices,
+        today=datetime.now().date().isoformat()
+    )
+
+@app.route("/sales/<int:invoice_id>")
+@admin_required
+def view_sales_invoice(invoice_id):
+    conn = get_db()
+
+    invoice = conn.execute(
+        """
+        SELECT
+            si.*,
+            c.name AS customer_name,
+            c.contact_person,
+            c.phone,
+            c.email,
+            c.address,
+            c.gst_number
+        FROM sales_invoices si
+        JOIN customers c ON c.id = si.customer_id
+        WHERE si.id = ?
+        """,
+        (invoice_id,)
+    ).fetchone()
+
+    if invoice is None:
+        flash("Invoice not found.", "error")
+        return redirect(url_for("sales_management"))
+
+    items = conn.execute(
+        """
+        SELECT
+            product_name,
+            quantity,
+            unit_price,
+            line_total
+        FROM sales_invoice_items
+        WHERE invoice_id = ?
+        ORDER BY id
+        """,
+        (invoice_id,)
+    ).fetchall()
+
+    return render_template(
+        "sales_invoice_detail.html",
+        invoice=invoice,
+        items=items
+    )
 
 @app.route("/purchase-orders", methods=["GET", "POST"])
 @admin_required
@@ -2230,6 +2832,20 @@ REQUIRED_BACKUP_TABLES = {
         "id", "name", "contact_person", "phone",
         "email", "address", "gst_number", "notes",
         "is_active", "created_at", "updated_at"
+    },
+    "customers": {
+        "id", "name", "contact_person", "phone",
+        "email", "address", "gst_number", "notes",
+        "is_active", "created_at", "updated_at"
+    },
+    "sales_invoices": {
+        "id", "invoice_number", "customer_id", "status",
+        "invoice_date", "notes", "subtotal", "total",
+        "created_at", "updated_at"
+    },
+    "sales_invoice_items": {
+        "id", "invoice_id", "product_id", "product_name",
+        "quantity", "unit_price", "line_total"
     },
     "purchase_orders": {
         "id", "po_number", "supplier_id", "status",
