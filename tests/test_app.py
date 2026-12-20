@@ -4474,3 +4474,351 @@ def test_staff_cannot_view_sales_invoice(client):
 
     assert response.status_code == 302
     assert "/" in response.location
+
+
+def setup_sales_return_data(client):
+    customer_id, product_id = setup_sales_data(client)
+
+    client.post(
+        "/sales",
+        data={
+            "customer_id": str(customer_id),
+            "invoice_date": "2026-12-20",
+            "notes": "Sales return test invoice",
+            "product_id": [str(product_id)],
+            "quantity": ["10"]
+        }
+    )
+
+    from app import get_db
+
+    with client.application.app_context():
+        conn = get_db()
+
+        invoice = conn.execute(
+            """
+            SELECT id
+            FROM sales_invoices
+            WHERE customer_id = ?
+            """,
+            (customer_id,)
+        ).fetchone()
+
+        invoice_item = conn.execute(
+            """
+            SELECT id
+            FROM sales_invoice_items
+            WHERE invoice_id = ?
+            """,
+            (invoice["id"],)
+        ).fetchone()
+
+    return customer_id, product_id, invoice["id"], invoice_item["id"]
+
+
+def test_admin_can_open_sales_returns(client):
+    setup_sales_return_data(client)
+
+    response = client.get("/sales-returns")
+
+    assert response.status_code == 200
+    assert b"Sales Returns" in response.data
+    assert b"Sales Return History" in response.data
+    assert b"Sales Test Customer" in response.data
+
+
+def test_sales_return_updates_stock_and_records_movement(client):
+    customer_id, product_id, invoice_id, invoice_item_id = (
+        setup_sales_return_data(client)
+    )
+
+    response = client.post(
+        "/sales-returns",
+        data={
+            "invoice_id": str(invoice_id),
+            "invoice_item_id": [str(invoice_item_id)],
+            "quantity": ["3"],
+            "reason": "Damaged product",
+            "return_date": "2026-12-20"
+        }
+    )
+
+    assert response.status_code == 302
+
+    from app import get_db
+
+    with client.application.app_context():
+        conn = get_db()
+
+        product = conn.execute(
+            "SELECT quantity FROM products WHERE id = ?",
+            (product_id,)
+        ).fetchone()
+
+        sales_return = conn.execute(
+            """
+            SELECT *
+            FROM sales_returns
+            WHERE invoice_id = ?
+            """,
+            (invoice_id,)
+        ).fetchone()
+
+        return_item = conn.execute(
+            """
+            SELECT *
+            FROM sales_return_items
+            WHERE return_id = ?
+            """,
+            (sales_return["id"],)
+        ).fetchone()
+
+        movement = conn.execute(
+            """
+            SELECT *
+            FROM stock_movements
+            WHERE product_id = ?
+              AND action = 'Sales Return'
+            """,
+            (product_id,)
+        ).fetchone()
+
+        assert product["quantity"] == 43
+        assert sales_return["return_number"] == "RET-000001"
+        assert sales_return["total_refund"] == 300
+        assert return_item["quantity"] == 3
+        assert return_item["refund_amount"] == 300
+
+        assert movement is not None
+        assert movement["quantity_change"] == 3
+        assert movement["previous_quantity"] == 40
+        assert movement["new_quantity"] == 43
+
+
+def test_sales_return_rejects_quantity_exceeding_remaining(client):
+    customer_id, product_id, invoice_id, invoice_item_id = (
+        setup_sales_return_data(client)
+    )
+
+    # First return: 6 units
+    client.post(
+        "/sales-returns",
+        data={
+            "invoice_id": str(invoice_id),
+            "invoice_item_id": [str(invoice_item_id)],
+            "quantity": ["6"],
+            "reason": "Partial return",
+            "return_date": "2026-12-20"
+        }
+    )
+
+    # Second return attempts to return 5 more (only 4 remain)
+    response = client.post(
+        "/sales-returns",
+        data={
+            "invoice_id": str(invoice_id),
+            "invoice_item_id": [str(invoice_item_id)],
+            "quantity": ["5"],
+            "reason": "Excess return",
+            "return_date": "2026-12-20"
+        }
+    )
+
+    assert response.status_code == 302
+
+    from app import get_db
+
+    with client.application.app_context():
+        conn = get_db()
+
+        product = conn.execute(
+            "SELECT quantity FROM products WHERE id = ?",
+            (product_id,)
+        ).fetchone()
+
+        returned_quantity = conn.execute(
+            """
+            SELECT COALESCE(SUM(quantity), 0)
+            FROM sales_return_items
+            WHERE invoice_item_id = ?
+            """,
+            (invoice_item_id,)
+        ).fetchone()[0]
+
+        assert product["quantity"] == 46
+        assert returned_quantity == 6
+
+
+def test_sales_return_invoice_items_api(client):
+    customer_id, product_id, invoice_id, invoice_item_id = (
+        setup_sales_return_data(client)
+    )
+
+    response = client.get(
+        f"/sales-returns/invoice/{invoice_id}/items"
+    )
+
+    assert response.status_code == 200
+
+    items = response.get_json()
+
+    assert len(items) == 1
+    assert items[0]["id"] == invoice_item_id
+    assert items[0]["product_name"] == "Sales Test Product"
+    assert items[0]["sold_quantity"] == 10
+    assert items[0]["returned_quantity"] == 0
+    assert items[0]["remaining_quantity"] == 10
+    assert items[0]["unit_price"] == 100
+
+
+def test_sales_return_invoice_items_api(client):
+    customer_id, product_id, invoice_id, invoice_item_id = (
+        setup_sales_return_data(client)
+    )
+
+    response = client.get(
+        f"/sales-returns/invoice/{invoice_id}/items"
+    )
+
+    assert response.status_code == 200
+
+    items = response.get_json()
+
+    assert len(items) == 1
+    assert items[0]["id"] == invoice_item_id
+    assert items[0]["product_name"] == "Sales Test Product"
+    assert items[0]["sold_quantity"] == 10
+    assert items[0]["returned_quantity"] == 0
+    assert items[0]["remaining_quantity"] == 10
+    assert items[0]["unit_price"] == 100
+
+def test_staff_cannot_access_sales_returns(client):
+    from app import create_user, get_db
+
+    with client.application.app_context():
+        assert create_user(
+            "returns_staff",
+            "StaffPassword123!"
+        )
+
+        conn = get_db()
+
+        conn.execute(
+            "UPDATE users SET role = 'staff' WHERE username = ?",
+            ("returns_staff",)
+        )
+        conn.commit()
+
+    client.post(
+        "/login",
+        data={
+            "username": "returns_staff",
+            "password": "StaffPassword123!"
+        }
+    )
+
+    response = client.get("/sales-returns")
+
+    assert response.status_code == 302
+    assert "/" in response.location
+
+    api_response = client.get("/sales-returns/invoice/1/items")
+
+    assert api_response.status_code == 302
+    assert "/" in api_response.location
+
+def test_sales_return_allows_multiple_partial_returns(client):
+    customer_id, product_id, invoice_id, invoice_item_id = (
+        setup_sales_return_data(client)
+    )
+
+    # First return: 4 units
+    client.post(
+        "/sales-returns",
+        data={
+            "invoice_id": str(invoice_id),
+            "invoice_item_id": [str(invoice_item_id)],
+            "quantity": ["4"],
+            "reason": "First partial return",
+            "return_date": "2026-12-20"
+        }
+    )
+
+    # Second return: remaining 6 units
+    client.post(
+        "/sales-returns",
+        data={
+            "invoice_id": str(invoice_id),
+            "invoice_item_id": [str(invoice_item_id)],
+            "quantity": ["6"],
+            "reason": "Second partial return",
+            "return_date": "2026-12-20"
+        }
+    )
+
+    from app import get_db
+
+    with client.application.app_context():
+        conn = get_db()
+
+        product = conn.execute(
+            "SELECT quantity FROM products WHERE id = ?",
+            (product_id,)
+        ).fetchone()
+
+        return_count = conn.execute(
+            """
+            SELECT COUNT(*)
+            FROM sales_returns
+            WHERE invoice_id = ?
+            """,
+            (invoice_id,)
+        ).fetchone()[0]
+
+        returned_quantity = conn.execute(
+            """
+            SELECT SUM(quantity)
+            FROM sales_return_items
+            WHERE invoice_item_id = ?
+            """,
+            (invoice_item_id,)
+        ).fetchone()[0]
+
+        assert product["quantity"] == 50
+        assert return_count == 2
+        assert returned_quantity == 10
+
+def test_sales_return_rejects_zero_quantity(client):
+    customer_id, product_id, invoice_id, invoice_item_id = (
+        setup_sales_return_data(client)
+    )
+
+    response = client.post(
+        "/sales-returns",
+        data={
+            "invoice_id": str(invoice_id),
+            "invoice_item_id": [str(invoice_item_id)],
+            "quantity": ["0"],
+            "reason": "Invalid return",
+            "return_date": "2026-12-20"
+        }
+    )
+
+    assert response.status_code == 302
+
+    from app import get_db
+
+    with client.application.app_context():
+        conn = get_db()
+
+        return_count = conn.execute(
+            "SELECT COUNT(*) FROM sales_returns"
+        ).fetchone()[0]
+
+        product = conn.execute(
+            "SELECT quantity FROM products WHERE id = ?",
+            (product_id,)
+        ).fetchone()
+
+        assert return_count == 0
+        assert product["quantity"] == 40

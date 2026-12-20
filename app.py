@@ -497,6 +497,41 @@ def init_db():
             )
         """)
 
+        # Create sales returns table
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS sales_returns (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                return_number TEXT UNIQUE NOT NULL,
+                invoice_id INTEGER NOT NULL,
+                reason TEXT NOT NULL,
+                return_date TEXT NOT NULL,
+                total_refund REAL NOT NULL DEFAULT 0,
+                created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+                FOREIGN KEY (invoice_id)
+                    REFERENCES sales_invoices(id)
+            )
+        """)
+
+        # Create sales return items table
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS sales_return_items (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                return_id INTEGER NOT NULL,
+                invoice_item_id INTEGER NOT NULL,
+                product_id INTEGER,
+                product_name TEXT NOT NULL,
+                quantity INTEGER NOT NULL CHECK (quantity > 0),
+                unit_price REAL NOT NULL CHECK (unit_price >= 0),
+                refund_amount REAL NOT NULL CHECK (refund_amount >= 0),
+                FOREIGN KEY (return_id)
+                    REFERENCES sales_returns(id) ON DELETE CASCADE,
+                FOREIGN KEY (invoice_item_id)
+                    REFERENCES sales_invoice_items(id),
+                FOREIGN KEY (product_id)
+                    REFERENCES products(id) ON DELETE SET NULL
+            )
+        """)
+
         conn.execute("""
             CREATE INDEX IF NOT EXISTS idx_sales_invoices_customer
             ON sales_invoices(customer_id)
@@ -1637,6 +1672,350 @@ def view_sales_invoice(invoice_id):
         "sales_invoice_detail.html",
         invoice=invoice,
         items=items
+    )
+
+@app.route("/sales-returns/invoice/<int:invoice_id>/items")
+@admin_required
+def get_sales_return_invoice_items(invoice_id):
+    conn = get_db()
+
+    invoice = conn.execute(
+        """
+        SELECT id
+        FROM sales_invoices
+        WHERE id = ? AND status = 'Completed'
+        """,
+        (invoice_id,)
+    ).fetchone()
+
+    if invoice is None:
+        return jsonify({"error": "Invoice not found."}), 404
+
+    items = conn.execute(
+        """
+        SELECT
+            sii.id,
+            sii.product_id,
+            sii.product_name,
+            sii.quantity,
+            sii.unit_price,
+            COALESCE(
+                (
+                    SELECT SUM(sri.quantity)
+                    FROM sales_return_items sri
+                    WHERE sri.invoice_item_id = sii.id
+                ),
+                0
+            ) AS returned_quantity
+        FROM sales_invoice_items sii
+        WHERE sii.invoice_id = ?
+        ORDER BY sii.id
+        """,
+        (invoice_id,)
+    ).fetchall()
+
+    return jsonify([
+        {
+            "id": item["id"],
+            "product_id": item["product_id"],
+            "product_name": item["product_name"],
+            "sold_quantity": item["quantity"],
+            "returned_quantity": item["returned_quantity"],
+            "remaining_quantity": (
+                item["quantity"] - item["returned_quantity"]
+            ),
+            "unit_price": item["unit_price"]
+        }
+        for item in items
+    ])
+
+@app.route("/sales-returns", methods=["GET", "POST"])
+@admin_required
+def sales_returns():
+    conn = get_db()
+
+    if request.method == "POST":
+        invoice_id = request.form.get("invoice_id", "").strip()
+        invoice_item_ids = request.form.getlist("invoice_item_id")
+        quantities = request.form.getlist("quantity")
+        reason = request.form.get("reason", "").strip()
+        return_date = request.form.get("return_date", "").strip()
+
+        try:
+            invoice_id = int(invoice_id)
+
+            if (
+                invoice_id <= 0
+                or not reason
+                or len(reason) > 500
+                or not invoice_item_ids
+                or len(invoice_item_ids) != len(quantities)
+                or len(invoice_item_ids) > 100
+            ):
+                raise ValueError
+
+            parsed_date = datetime.strptime(
+                return_date, "%Y-%m-%d"
+            ).date()
+
+            if parsed_date.isoformat() != return_date:
+                raise ValueError
+
+            items = []
+            seen_item_ids = set()
+            total_refund = 0
+
+            conn.execute("BEGIN IMMEDIATE")
+
+            invoice = conn.execute(
+                """
+                SELECT id, invoice_number, status
+                FROM sales_invoices
+                WHERE id = ?
+                """,
+                (invoice_id,)
+            ).fetchone()
+
+            if invoice is None or invoice["status"] != "Completed":
+                raise ValueError
+
+            for item_id, quantity in zip(
+                invoice_item_ids, quantities
+            ):
+                item_id = int(item_id)
+                quantity = int(quantity)
+
+                if (
+                    item_id <= 0
+                    or quantity <= 0
+                    or item_id in seen_item_ids
+                ):
+                    raise ValueError
+
+                seen_item_ids.add(item_id)
+
+                invoice_item = conn.execute(
+                    """
+                    SELECT id, product_id, product_name,
+                           quantity, unit_price
+                    FROM sales_invoice_items
+                    WHERE id = ? AND invoice_id = ?
+                    """,
+                    (item_id, invoice_id)
+                ).fetchone()
+
+                if invoice_item is None:
+                    raise ValueError
+
+                already_returned = conn.execute(
+                    """
+                    SELECT COALESCE(SUM(quantity), 0)
+                    FROM sales_return_items
+                    WHERE invoice_item_id = ?
+                    """,
+                    (item_id,)
+                ).fetchone()[0]
+
+                remaining_quantity = (
+                    invoice_item["quantity"] - already_returned
+                )
+
+                if (
+                    quantity > remaining_quantity
+                    or invoice_item["product_id"] is None
+                ):
+                    raise ValueError
+
+                product = conn.execute(
+                    """
+                    SELECT id, name, quantity
+                    FROM products
+                    WHERE id = ?
+                    """,
+                    (invoice_item["product_id"],)
+                ).fetchone()
+
+                if product is None:
+                    raise ValueError
+
+                unit_price = round(
+                    invoice_item["unit_price"], 2
+                )
+                refund_amount = round(
+                    quantity * unit_price, 2
+                )
+
+                total_refund += refund_amount
+
+                items.append({
+                    "invoice_item_id": item_id,
+                    "product_id": product["id"],
+                    "product_name": invoice_item["product_name"],
+                    "quantity": quantity,
+                    "unit_price": unit_price,
+                    "refund_amount": refund_amount
+                })
+
+            total_refund = round(total_refund, 2)
+
+            return_number = (
+                "RET-" + datetime.now().strftime("%Y%m%d%H%M%S%f")
+            )
+
+            cursor = conn.execute(
+                """
+                INSERT INTO sales_returns (
+                    return_number, invoice_id, reason,
+                    return_date, total_refund
+                )
+                VALUES (?, ?, ?, ?, ?)
+                """,
+                (
+                    return_number,
+                    invoice_id,
+                    reason,
+                    return_date,
+                    total_refund
+                )
+            )
+
+            return_id = cursor.lastrowid
+            return_number = f"RET-{return_id:06d}"
+
+            conn.execute(
+                """
+                UPDATE sales_returns
+                SET return_number = ?
+                WHERE id = ?
+                """,
+                (return_number, return_id)
+            )
+
+            for item in items:
+                product = conn.execute(
+                    """
+                    SELECT quantity
+                    FROM products
+                    WHERE id = ?
+                    """,
+                    (item["product_id"],)
+                ).fetchone()
+
+                previous_quantity = product["quantity"]
+                new_quantity = (
+                    previous_quantity + item["quantity"]
+                )
+
+                conn.execute(
+                    """
+                    UPDATE products
+                    SET quantity = ?
+                    WHERE id = ?
+                    """,
+                    (new_quantity, item["product_id"])
+                )
+
+                conn.execute(
+                    """
+                    INSERT INTO sales_return_items (
+                        return_id, invoice_item_id, product_id,
+                        product_name, quantity, unit_price,
+                        refund_amount
+                    )
+                    VALUES (?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        return_id,
+                        item["invoice_item_id"],
+                        item["product_id"],
+                        item["product_name"],
+                        item["quantity"],
+                        item["unit_price"],
+                        item["refund_amount"]
+                    )
+                )
+
+                conn.execute(
+                    """
+                    INSERT INTO stock_movements (
+                        product_id, original_product_id,
+                        product_name, action, quantity_change,
+                        previous_quantity, new_quantity
+                    )
+                    VALUES (?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        item["product_id"],
+                        item["product_id"],
+                        item["product_name"],
+                        "Sales Return",
+                        item["quantity"],
+                        previous_quantity,
+                        new_quantity
+                    )
+                )
+
+            log_activity(
+                conn,
+                "Sales Return Created",
+                (
+                    f"{return_number} against "
+                    f"{invoice['invoice_number']}. "
+                    f"Refund: {total_refund:.2f}."
+                )
+            )
+
+            conn.commit()
+
+            flash(
+                f"Sales return {return_number} created successfully. "
+                f"Refund: {total_refund:.2f}",
+                "success"
+            )
+
+        except (ValueError, TypeError, OverflowError):
+            conn.rollback()
+            flash(
+                "Invalid return details or returned quantity exceeds "
+                "the remaining invoice quantity.",
+                "error"
+            )
+
+        except sqlite3.Error:
+            conn.rollback()
+            app.logger.exception("Sales return creation failed.")
+            flash("Unable to process sales return.", "error")
+
+        return redirect(url_for("sales_returns"))
+
+    invoices = conn.execute(
+        """
+        SELECT si.id, si.invoice_number, si.invoice_date,
+               c.name AS customer_name
+        FROM sales_invoices si
+        JOIN customers c ON c.id = si.customer_id
+        WHERE si.status = 'Completed'
+        ORDER BY si.id DESC
+        """
+    ).fetchall()
+
+    returns = conn.execute(
+        """
+        SELECT sr.*, si.invoice_number,
+               c.name AS customer_name
+        FROM sales_returns sr
+        JOIN sales_invoices si ON si.id = sr.invoice_id
+        JOIN customers c ON c.id = si.customer_id
+        ORDER BY sr.id DESC
+        LIMIT 100
+        """
+    ).fetchall()
+
+    return render_template(
+        "sales_returns.html",
+        invoices=invoices,
+        returns=returns,
+        today=datetime.now().date().isoformat()
     )
 
 @app.route("/purchase-orders", methods=["GET", "POST"])
@@ -2846,6 +3225,15 @@ REQUIRED_BACKUP_TABLES = {
     "sales_invoice_items": {
         "id", "invoice_id", "product_id", "product_name",
         "quantity", "unit_price", "line_total"
+    },
+    "sales_returns": {
+        "id", "return_number", "invoice_id", "reason",
+        "return_date", "total_refund", "created_at"
+    },
+    "sales_return_items": {
+        "id", "return_id", "invoice_item_id", "product_id",
+        "product_name", "quantity", "unit_price",
+        "refund_amount"
     },
     "purchase_orders": {
         "id", "po_number", "supplier_id", "status",

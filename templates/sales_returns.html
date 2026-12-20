@@ -1,0 +1,544 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+
+    <title>Sales Returns | StockTrack</title>
+
+    <link
+        rel="stylesheet"
+        href="{{ url_for('static', filename='css/sales.css') }}"
+    >
+    <link
+        rel="stylesheet"
+        href="{{ url_for('static', filename='css/sales_returns.css') }}"
+    >
+</head>
+<body>
+
+<div class="page-container">
+
+    <header class="topbar">
+        <a href="{{ url_for('home') }}" class="brand">◆ StockTrack</a>
+        <a href="{{ url_for('home') }}" class="back-link">← Dashboard</a>
+    </header>
+
+    <main class="main-content">
+
+        <section class="page-heading">
+            <div>
+                <p class="eyebrow">INVENTORY OPERATIONS</p>
+                <h1>Sales Returns</h1>
+                <p class="subtitle">
+                    Process customer returns and manage inventory refunds.
+                </p>
+            </div>
+        </section>
+
+        {% with messages = get_flashed_messages(with_categories=true) %}
+            {% if messages %}
+                <div class="flash-container">
+                    {% for category, message in messages %}
+                        <div class="flash-message {{ category }}">
+                            {{ message }}
+                        </div>
+                    {% endfor %}
+                </div>
+            {% endif %}
+        {% endwith %}
+
+        <section class="form-card">
+
+            <div class="section-heading">
+                <div>
+                    <h2>Create Sales Return</h2>
+                    <p>Select an invoice and choose products to return.</p>
+                </div>
+            </div>
+
+            {% if invoices %}
+
+            <form
+                method="POST"
+                action="{{ url_for('sales_returns') }}"
+                id="return-form"
+            >
+
+                <input
+                    type="hidden"
+                    name="csrf_token"
+                    value="{{ csrf_token() }}"
+                >
+
+                <div class="form-grid">
+
+                    <div class="form-group">
+                        <label for="invoice_id">Sales Invoice *</label>
+
+                        <select
+                            id="invoice_id"
+                            name="invoice_id"
+                            required
+                        >
+                            <option value="">Select invoice</option>
+
+                            {% for invoice in invoices %}
+                                <option value="{{ invoice.id }}">
+                                    {{ invoice.invoice_number }}
+                                    — {{ invoice.customer_name }}
+                                    ({{ invoice.invoice_date }})
+                                </option>
+                            {% endfor %}
+                        </select>
+                    </div>
+
+                    <div class="form-group">
+                        <label for="return_date">Return Date *</label>
+
+                        <input
+                            type="date"
+                            id="return_date"
+                            name="return_date"
+                            value="{{ today }}"
+                            required
+                        >
+                    </div>
+
+                    <div class="form-group full-width">
+                        <label for="reason">Return Reason *</label>
+
+                        <textarea
+                            id="reason"
+                            name="reason"
+                            maxlength="500"
+                            rows="3"
+                            placeholder="Enter reason for product return..."
+                            required
+                        ></textarea>
+                    </div>
+
+                </div>
+
+                <div class="items-heading">
+                    <div>
+                        <h3>Return Items</h3>
+                        <p>Select products and enter return quantities.</p>
+                    </div>
+                </div>
+
+                <div id="return-message" class="return-message">
+                    Select an invoice to load its products.
+                </div>
+
+                <div id="return-items"></div>
+
+                <div class="total-section">
+                    <span>Estimated Refund Amount</span>
+                    <strong id="refund-total">₹0.00</strong>
+                </div>
+
+                <div class="form-actions">
+
+                    <button
+                        type="reset"
+                        class="cancel-btn"
+                        id="reset-return"
+                    >
+                        Reset
+                    </button>
+
+                    <button
+                        type="submit"
+                        class="primary-btn"
+                        id="submit-return"
+                        disabled
+                    >
+                        Process Return
+                    </button>
+
+                </div>
+
+                <p class="form-note">
+                    Returned quantities will automatically be added back
+                    to inventory and recorded in stock movement history.
+                </p>
+
+            </form>
+
+            {% else %}
+
+                <div class="empty-state">
+                    <h3>No Completed Sales Invoices</h3>
+                    <p>
+                        Create a completed sales invoice before processing
+                        a return.
+                    </p>
+                    <a href="{{ url_for('sales_management') }}">
+                        Go to Sales & Billing
+                    </a>
+                </div>
+
+            {% endif %}
+
+        </section>
+
+        <section class="orders-card">
+
+            <div class="section-heading">
+                <div>
+                    <h2>Sales Return History</h2>
+                    <p>Recently processed customer returns.</p>
+                </div>
+
+                <span class="order-count">
+                    {{ returns|length }} Returns
+                </span>
+            </div>
+
+            {% if returns %}
+
+                <div class="table-wrapper">
+                    <table class="orders-table">
+
+                        <thead>
+                            <tr>
+                                <th>Return Number</th>
+                                <th>Invoice</th>
+                                <th>Customer</th>
+                                <th>Return Date</th>
+                                <th>Reason</th>
+                                <th>Refund Amount</th>
+                            </tr>
+                        </thead>
+
+                        <tbody>
+                            {% for item in returns %}
+                                <tr>
+                                    <td>
+                                        <strong>{{ item.return_number }}</strong>
+                                    </td>
+
+                                    <td>{{ item.invoice_number }}</td>
+
+                                    <td>{{ item.customer_name }}</td>
+
+                                    <td>{{ item.return_date }}</td>
+
+                                    <td class="reason-cell">
+                                        {{ item.reason }}
+                                    </td>
+
+                                    <td>
+                                        <strong>
+                                            ₹{{ "%.2f"|format(item.total_refund) }}
+                                        </strong>
+                                    </td>
+                                </tr>
+                            {% endfor %}
+                        </tbody>
+
+                    </table>
+                </div>
+
+            {% else %}
+
+                <div class="empty-state">
+                    <h3>No Sales Returns Yet</h3>
+                    <p>Processed returns will appear here.</p>
+                </div>
+
+            {% endif %}
+
+        </section>
+
+    </main>
+
+</div>
+
+<script>
+document.addEventListener("DOMContentLoaded", function () {
+
+    const invoiceSelect = document.getElementById("invoice_id");
+    const returnItems = document.getElementById("return-items");
+    const returnMessage = document.getElementById("return-message");
+    const refundTotal = document.getElementById("refund-total");
+    const submitButton = document.getElementById("submit-return");
+    const returnForm = document.getElementById("return-form");
+
+    if (!invoiceSelect || !returnForm) {
+        return;
+    }
+
+    let invoiceItems = [];
+
+    function formatCurrency(amount) {
+        return "₹" + Number(amount).toFixed(2);
+    }
+
+    function updateTotal() {
+
+        let total = 0;
+        let valid = invoiceItems.length > 0;
+        let selectedCount = 0;
+
+        returnItems.querySelectorAll(".return-item").forEach(function (row) {
+
+            const quantityInput = row.querySelector(".return-quantity");
+            const checkbox = row.querySelector(".return-checkbox");
+            const price = Number(row.dataset.price);
+            const remaining = Number(row.dataset.remaining);
+
+            if (!checkbox.checked) {
+                quantityInput.disabled = true;
+                quantityInput.required = false;
+                quantityInput.value = "";
+                row.querySelector(".item-refund").textContent = "₹0.00";
+                return;
+            }
+
+            selectedCount++;
+
+            quantityInput.disabled = false;
+            quantityInput.required = true;
+
+            const quantity = Number(quantityInput.value);
+
+            if (
+                !Number.isInteger(quantity) ||
+                quantity < 1 ||
+                quantity > remaining
+            ) {
+                valid = false;
+                row.querySelector(".item-refund").textContent = "Invalid quantity";
+                return;
+            }
+
+            const refund = quantity * price;
+
+            total += refund;
+
+            row.querySelector(".item-refund").textContent =
+                formatCurrency(refund);
+        });
+
+        if (selectedCount === 0) {
+            valid = false;
+        }
+
+        refundTotal.textContent = formatCurrency(total);
+        submitButton.disabled = !valid;
+    }
+
+    function renderItems(items) {
+
+        invoiceItems = items;
+        returnItems.innerHTML = "";
+
+        const availableItems = items.filter(function (item) {
+            return item.remaining_quantity > 0 && item.product_id !== null;
+        });
+
+        if (availableItems.length === 0) {
+
+            returnMessage.textContent =
+                "No products are available for return in this invoice.";
+
+            returnMessage.style.display = "block";
+            updateTotal();
+            return;
+        }
+
+        returnMessage.style.display = "none";
+
+        availableItems.forEach(function (item) {
+
+            const row = document.createElement("div");
+            row.className = "sales-item return-item";
+
+            row.dataset.price = item.unit_price;
+            row.dataset.remaining = item.remaining_quantity;
+
+            row.innerHTML = `
+                <div class="form-group product-field">
+                    <label>
+                        <input
+                            type="checkbox"
+                            class="return-checkbox"
+                            aria-label="Select product for return"
+                        >
+                        Product
+                    </label>
+
+                    <input
+                        type="text"
+                        value=""
+                        readonly
+                        class="return-product-name"
+                    >
+                </div>
+
+                <div class="form-group quantity-field">
+                    <label>Return Quantity *</label>
+
+                    <input
+                        type="number"
+                        class="return-quantity"
+                        min="1"
+                        max="${item.remaining_quantity}"
+                        step="1"
+                        placeholder="Quantity"
+                        disabled
+                    >
+                </div>
+
+                <div class="form-group price-field">
+                    <label>Unit Price</label>
+
+                    <input
+                        type="text"
+                        value="${formatCurrency(item.unit_price)}"
+                        readonly
+                    >
+
+                    <small>
+                        Remaining: ${item.remaining_quantity}
+                    </small>
+                </div>
+
+                <div class="form-group refund-field">
+                    <label>Refund</label>
+
+                    <strong class="item-refund">₹0.00</strong>
+                </div>
+            `;
+
+            row.querySelector(".return-product-name").value =
+                item.product_name;
+
+            const checkbox = row.querySelector(".return-checkbox");
+            const quantityInput = row.querySelector(".return-quantity");
+
+            checkbox.addEventListener("change", function () {
+
+                if (checkbox.checked) {
+
+                    const hiddenId = document.createElement("input");
+
+                    hiddenId.type = "hidden";
+                    hiddenId.name = "invoice_item_id";
+                    hiddenId.value = item.id;
+
+                    hiddenId.className = "invoice-item-id";
+
+                    row.appendChild(hiddenId);
+
+                    quantityInput.value = "1";
+
+                } else {
+
+                    const hiddenId = row.querySelector(".invoice-item-id");
+
+                    if (hiddenId) {
+                        hiddenId.remove();
+                    }
+
+                    quantityInput.value = "";
+                }
+
+                updateTotal();
+            });
+
+            quantityInput.addEventListener("input", updateTotal);
+
+            returnItems.appendChild(row);
+        });
+
+        updateTotal();
+    }
+
+    invoiceSelect.addEventListener("change", async function () {
+
+        returnItems.innerHTML = "";
+        invoiceItems = [];
+
+        refundTotal.textContent = "₹0.00";
+        submitButton.disabled = true;
+
+        const invoiceId = invoiceSelect.value;
+
+        if (!invoiceId) {
+
+            returnMessage.textContent =
+                "Select an invoice to load its products.";
+
+            returnMessage.style.display = "block";
+            return;
+        }
+
+        returnMessage.textContent = "Loading invoice products...";
+        returnMessage.style.display = "block";
+
+        try {
+
+            const response = await fetch(
+                `/sales-returns/invoice/${invoiceId}/items`,
+                {
+                    headers: {
+                        "Accept": "application/json"
+                    }
+                }
+            );
+
+            if (!response.ok) {
+                throw new Error("Unable to load invoice products.");
+            }
+
+            const items = await response.json();
+
+            renderItems(items);
+
+        } catch (error) {
+
+            returnMessage.textContent =
+                "Unable to load products. Please try again.";
+
+            returnMessage.style.display = "block";
+        }
+    });
+
+    returnForm.addEventListener("submit", function (event) {
+
+        updateTotal();
+
+        if (submitButton.disabled) {
+            event.preventDefault();
+            alert("Please select valid return products and quantities.");
+        }
+    });
+
+    returnForm.addEventListener("reset", function () {
+
+        setTimeout(function () {
+
+            invoiceSelect.value = "";
+            returnItems.innerHTML = "";
+            invoiceItems = [];
+
+            refundTotal.textContent = "₹0.00";
+
+            submitButton.disabled = true;
+
+            returnMessage.textContent =
+                "Select an invoice to load its products.";
+
+            returnMessage.style.display = "block";
+
+        }, 0);
+    });
+
+});
+</script>
+
+</body>
+</html>
