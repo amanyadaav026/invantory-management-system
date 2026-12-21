@@ -6,6 +6,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>StockTrack | Inventory Management</title>
     <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/business_intelligence.css') }}">
 </head>
 <body>
     <div class="app-layout">
@@ -321,6 +322,61 @@
                     {% endif %}
                 </section>
 
+                {% if session.get('role') == 'admin' %}
+                <section class="business-intelligence-section" id="business-intelligence">
+                    <div class="section-heading">
+                        <div>
+                            <h2>Business Intelligence</h2>
+                            <p>Monthly sales, purchases and top-performing products.</p>
+                        </div>
+                    </div>
+
+                    <div class="bi-monthly-grid">
+                        {% for item in business_intelligence.monthly_data %}
+                        <div class="bi-month-card">
+                            <h3>{{ item.month }}</h3>
+                            <div class="bi-metric">
+                                <span>Sales Revenue</span>
+                                <strong>₹{{ "%.2f"|format(item.sales) }}</strong>
+                            </div>
+                            <div class="bi-metric">
+                                <span>Received Purchases</span>
+                                <strong>₹{{ "%.2f"|format(item.purchases) }}</strong>
+                            </div>
+                        </div>
+                        {% endfor %}
+                    </div>
+
+                    <div class="bi-top-products">
+                        <h3>Best-Selling Products</h3>
+
+                        {% if business_intelligence.top_selling_products %}
+                        <div class="bi-table-wrapper">
+                            <table>
+                                <thead>
+                                    <tr>
+                                        <th>Product</th>
+                                        <th>Units Sold</th>
+                                        <th>Sales Revenue</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    {% for product in business_intelligence.top_selling_products %}
+                                    <tr>
+                                        <td>{{ product.product_name }}</td>
+                                        <td>{{ product.total_sold }}</td>
+                                        <td>₹{{ "%.2f"|format(product.total_revenue) }}</td>
+                                    </tr>
+                                    {% endfor %}
+                                </tbody>
+                            </table>
+                        </div>
+                        {% else %}
+                        <p>No completed sales available yet.</p>
+                        {% endif %}
+                    </div>
+                </section>
+                {% endif %}
 
                 <section class="products-section" id="products">
                     <div class="section-heading">

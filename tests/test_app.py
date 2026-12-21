@@ -2864,6 +2864,52 @@ def test_staff_dashboard_does_not_receive_stock_movement_analytics(client):
     assert b"stock-movement-chart-data" not in response.data
     assert b"Stock Movement (Last 7 Days)" not in response.data
 
+def test_staff_dashboard_does_not_receive_business_intelligence(client):
+    from app import create_user
+
+    with client.application.app_context():
+        assert create_user("bi_staff", "BusinessPassword123!")
+
+    client.post(
+        "/login",
+        data={
+            "username": "bi_staff",
+            "password": "BusinessPassword123!"
+        }
+    )
+
+    response = client.get("/")
+    assert response.status_code == 200
+    assert b"Business Intelligence" not in response.data
+    assert b"Best-Selling Products" not in response.data
+
+def test_admin_dashboard_displays_business_intelligence(client):
+    from app import create_user
+
+    with client.application.app_context():
+        assert create_user("bi_admin", "BusinessPassword123!")
+
+        from app import get_db
+        conn = get_db()
+        conn.execute(
+            "UPDATE users SET role = 'admin' WHERE username = ?",
+            ("bi_admin",)
+        )
+        conn.commit()
+
+    client.post(
+        "/login",
+        data={
+            "username": "bi_admin",
+            "password": "BusinessPassword123!"
+        }
+    )
+
+    response = client.get("/")
+    assert response.status_code == 200
+    assert b"Business Intelligence" in response.data
+    assert b"Monthly sales, purchases and top-performing products." in response.data
+    assert b"Best-Selling Products" in response.data
 
 def test_stock_history_displays_movement_details(client):
     from app import create_user, get_db

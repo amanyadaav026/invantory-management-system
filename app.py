@@ -3098,6 +3098,92 @@ def home():
                 "stock_out": movement["stock_out"] if movement else 0
             })
 
+    # Business Intelligence Dashboard (Admin only)
+    business_intelligence = {}
+
+    if session.get("role") == "admin":
+        # Prepare last 6 months
+        current_date = datetime.utcnow().date()
+        month_keys = []
+
+        for months_ago in range(5, -1, -1):
+            year = current_date.year
+            month = current_date.month - months_ago
+
+            while month <= 0:
+                month += 12
+                year -= 1
+
+            month_keys.append(f"{year:04d}-{month:02d}")
+
+        start_date = month_keys[0] + "-01"
+
+        # Monthly completed sales revenue
+        sales_rows = conn.execute("""
+            SELECT
+                SUBSTR(invoice_date, 1, 7) AS month,
+                COALESCE(SUM(total), 0) AS revenue
+            FROM sales_invoices
+            WHERE status = 'Completed'
+              AND invoice_date >= ?
+            GROUP BY SUBSTR(invoice_date, 1, 7)
+        """, (start_date,)).fetchall()
+
+        sales_by_month = {
+            row["month"]: row["revenue"]
+            for row in sales_rows
+        }
+
+        # Monthly received purchase value (grouped by PO date)
+        purchase_rows = conn.execute("""
+            SELECT
+                SUBSTR(po.order_date, 1, 7) AS month,
+                COALESCE(
+                    SUM(items.received_quantity * items.unit_price),
+                    0
+                ) AS purchase_value
+            FROM purchase_orders po
+            JOIN purchase_order_items items
+                ON items.purchase_order_id = po.id
+            WHERE po.status IN ('Partially Received', 'Received')
+              AND po.order_date >= ?
+            GROUP BY SUBSTR(po.order_date, 1, 7)
+        """, (start_date,)).fetchall()
+
+        purchases_by_month = {
+            row["month"]: row["purchase_value"]
+            for row in purchase_rows
+        }
+
+        monthly_business_data = []
+
+        for month_key in month_keys:
+            monthly_business_data.append({
+                "month": month_key,
+                "sales": sales_by_month.get(month_key, 0),
+                "purchases": purchases_by_month.get(month_key, 0)
+            })
+
+        # Top 5 selling products (gross units sold)
+        top_selling_products = conn.execute("""
+            SELECT
+                items.product_name,
+                SUM(items.quantity) AS total_sold,
+                SUM(items.line_total) AS total_revenue
+            FROM sales_invoice_items items
+            JOIN sales_invoices invoices
+                ON invoices.id = items.invoice_id
+            WHERE invoices.status = 'Completed'
+            GROUP BY items.product_name
+            ORDER BY total_sold DESC, total_revenue DESC
+            LIMIT 5
+        """).fetchall()
+
+        business_intelligence = {
+            "monthly_data": monthly_business_data,
+            "top_selling_products": top_selling_products
+        }
+
     return render_template(
         "index.html",
         products=products,
@@ -3115,7 +3201,8 @@ def home():
         low_stock_products=low_stock_products,
         out_of_stock_products=out_of_stock_products,
         category_analytics=category_analytics,
-        stock_movement_analytics=stock_movement_analytics
+        stock_movement_analytics=stock_movement_analytics,
+        business_intelligence=business_intelligence
     )
 
 def safe_csv_cell(value):
