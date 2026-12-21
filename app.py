@@ -2387,6 +2387,110 @@ def inventory_forecast():
         today=today_str
     )
 
+def get_inventory_valuation_data():
+    conn = get_db()
+
+    products = conn.execute("""
+        SELECT
+            id,
+            sku,
+            name,
+            category,
+            quantity,
+            price,
+            ROUND(quantity * price, 2) AS stock_value
+        FROM products
+        ORDER BY stock_value DESC, name COLLATE NOCASE
+    """).fetchall()
+
+    categories = conn.execute("""
+        SELECT
+            category,
+            COUNT(*) AS product_count,
+            SUM(quantity) AS total_quantity,
+            ROUND(SUM(quantity * price), 2) AS stock_value
+        FROM products
+        GROUP BY category
+        ORDER BY stock_value DESC, category COLLATE NOCASE
+    """).fetchall()
+
+    summary = conn.execute("""
+        SELECT
+            COUNT(*) AS total_products,
+            COALESCE(SUM(quantity), 0) AS total_quantity,
+            ROUND(COALESCE(SUM(quantity * price), 0), 2)
+                AS total_value,
+            ROUND(COALESCE(AVG(price), 0), 2) AS average_price
+        FROM products
+    """).fetchone()
+
+    return products, categories, summary
+
+
+@app.route("/inventory-valuation")
+@admin_required
+def inventory_valuation():
+    products, categories, summary = get_inventory_valuation_data()
+
+    products = [dict(product) for product in products]
+    categories = [dict(category) for category in categories]
+
+    highest_value_products = products[:5]
+
+    lowest_value_products = sorted(
+        products,
+        key=lambda product: (
+            product["stock_value"],
+            product["name"].lower()
+        )
+    )[:5]
+
+    return render_template(
+        "inventory_valuation.html",
+        products=products,
+        categories=categories,
+        summary=dict(summary),
+        highest_value_products=highest_value_products,
+        lowest_value_products=lowest_value_products
+    )
+
+
+@app.route("/inventory-valuation/export")
+@admin_required
+def export_inventory_valuation():
+    products, categories, summary = get_inventory_valuation_data()
+
+    output = io.StringIO()
+    writer = csv.writer(output)
+
+    writer.writerow([
+        "SKU",
+        "Product Name",
+        "Category",
+        "Current Quantity",
+        "Selling Price",
+        "Stock Value"
+    ])
+
+    for product in products:
+        writer.writerow([
+            safe_csv_cell(product["sku"]),
+            safe_csv_cell(product["name"]),
+            safe_csv_cell(product["category"]),
+            product["quantity"],
+            product["price"],
+            product["stock_value"]
+        ])
+
+    return Response(
+        output.getvalue(),
+        mimetype="text/csv",
+        headers={
+            "Content-Disposition":
+            "attachment; filename=stocktrack_inventory_valuation.csv"
+        }
+    )
+
 @app.route("/purchase-orders", methods=["GET", "POST"])
 @admin_required
 def purchase_orders():

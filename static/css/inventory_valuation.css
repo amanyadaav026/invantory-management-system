@@ -1,0 +1,163 @@
+
+/* Inventory Valuation - StockTrack */
+
+.valuation-info {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 20px;
+    padding: 20px 24px;
+    margin-bottom: 24px;
+    background: #f0f5ff;
+    border: 1px solid #dbe7ff;
+    border-radius: 12px;
+}
+
+.valuation-info strong {
+    display: block;
+    color: #193b70;
+    font-size: 15px;
+    margin-bottom: 6px;
+}
+
+.valuation-info p {
+    color: #64748b;
+    font-size: 13px;
+    margin: 0;
+    line-height: 1.6;
+}
+
+.valuation-label {
+    flex-shrink: 0;
+    color: #1d4ed8;
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 0.5px;
+    background: #ffffff;
+    border: 1px solid #bfdbfe;
+    padding: 9px 12px;
+    border-radius: 8px;
+}
+
+.valuation-columns {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 20px;
+    margin-bottom: 24px;
+}
+
+.valuation-columns .report-card {
+    min-width: 0;
+    margin-bottom: 0;
+}
+
+.valuation-columns .orders-table {
+    min-width: 430px;
+}
+
+.valuation-columns .orders-table th,
+.valuation-columns .orders-table td {
+    white-space: nowrap;
+}
+
+.valuation-columns .orders-table td:first-child {
+    white-space: normal;
+}
+
+.category-label {
+    display: block;
+    margin-top: 5px;
+    color: #94a3b8;
+    font-size: 11px;
+}
+
+.product-count {
+    flex-shrink: 0;
+    color: #475569;
+    font-size: 12px;
+    font-weight: 600;
+    background: #f1f5f9;
+    border: 1px solid #e2e8f0;
+    padding: 8px 12px;
+    border-radius: 8px;
+}
+
+.valuation-table {
+    min-width: 850px;
+}
+
+.valuation-table th {
+    white-space: nowrap;
+}
+
+.valuation-table td {
+    vertical-align: middle;
+}
+
+.valuation-table td:last-child {
+    color: #166534;
+}
+
+.valuation-note {
+    margin-top: 24px;
+    padding: 22px 24px;
+    background: #ffffff;
+    border: 1px solid #e2e8f0;
+    border-radius: 12px;
+}
+
+.valuation-note h3 {
+    color: #1e293b;
+    font-size: 16px;
+    margin: 0 0 14px;
+}
+
+.valuation-note ul {
+    padding-left: 20px;
+    margin: 0 0 14px;
+}
+
+.valuation-note li {
+    color: #64748b;
+    font-size: 13px;
+    line-height: 1.8;
+}
+
+.valuation-note p {
+    color: #64748b;
+    font-size: 12px;
+    line-height: 1.7;
+    margin: 0;
+    padding-top: 12px;
+    border-top: 1px solid #e2e8f0;
+}
+
+.valuation-note p strong {
+    color: #334155;
+}
+
+@media (max-width: 1000px) {
+    .valuation-columns {
+        grid-template-columns: 1fr;
+    }
+}
+
+@media (max-width: 768px) {
+    .valuation-info {
+        align-items: flex-start;
+        flex-direction: column;
+        padding: 16px;
+    }
+
+    .valuation-label {
+        max-width: 100%;
+    }
+
+    .valuation-note {
+        padding: 18px;
+    }
+
+    .product-count {
+        white-space: nowrap;
+    }
+}

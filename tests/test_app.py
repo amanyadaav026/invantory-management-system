@@ -5192,3 +5192,71 @@ def test_inventory_forecast_subtracts_returned_quantity(client):
     assert b"43" in response.data
     assert b"7" in response.data
     assert b"Healthy" in response.data
+
+
+def test_admin_can_open_inventory_valuation(client):
+    setup_sales_data(client)
+
+    response = client.get("/inventory-valuation")
+
+    assert response.status_code == 200
+    assert b"Inventory Valuation" in response.data
+    assert b"Sales Test Product" in response.data
+
+
+def test_inventory_valuation_calculates_stock_value(client):
+    setup_sales_data(client)
+
+    response = client.get("/inventory-valuation")
+
+    assert response.status_code == 200
+
+    # Quantity 50 x Selling price 100 = Stock value 5000
+    assert b"5,000.00" in response.data
+    assert b"Electronics" in response.data
+    assert b"50" in response.data
+
+
+def test_inventory_valuation_csv_export(client):
+    setup_sales_data(client)
+
+    response = client.get("/inventory-valuation/export")
+
+    assert response.status_code == 200
+    assert response.mimetype == "text/csv"
+    assert "stocktrack_inventory_valuation.csv" in response.headers[
+        "Content-Disposition"
+    ]
+    assert b"Sales Test Product" in response.data
+    assert b"Electronics" in response.data
+    assert b"5000.0" in response.data
+
+
+def test_staff_cannot_access_inventory_valuation(client):
+    from app import create_user, get_db
+
+    with client.application.app_context():
+        assert create_user(
+            "valuation_staff",
+            "StaffPassword123!"
+        )
+
+        conn = get_db()
+        conn.execute(
+            "UPDATE users SET role = 'staff' WHERE username = ?",
+            ("valuation_staff",)
+        )
+        conn.commit()
+
+    client.post(
+        "/login",
+        data={
+            "username": "valuation_staff",
+            "password": "StaffPassword123!"
+        }
+    )
+
+    response = client.get("/inventory-valuation")
+
+    assert response.status_code == 302
+    assert "/" in response.location

@@ -1,0 +1,285 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+
+    <title>Inventory Valuation | StockTrack</title>
+
+    <link rel="stylesheet"
+          href="{{ url_for('static', filename='css/sales.css') }}">
+
+    <link rel="stylesheet"
+          href="{{ url_for('static', filename='css/inventory_valuation.css') }}">
+</head>
+<body>
+
+<div class="page-container">
+
+    <header class="topbar">
+        <a href="{{ url_for('home') }}" class="brand">◆ StockTrack</a>
+        <a href="{{ url_for('home') }}" class="back-link">← Dashboard</a>
+    </header>
+
+    <main class="main-content">
+
+        <section class="page-heading">
+            <div>
+                <p class="eyebrow">INVENTORY INTELLIGENCE</p>
+                <h1>Inventory Valuation</h1>
+                <p class="subtitle">
+                    Analyse total stock worth, product valuation and category-wise inventory value.
+                </p>
+            </div>
+
+            <a href="{{ url_for('export_inventory_valuation') }}"
+               class="primary-btn">
+                ↓ Export CSV
+            </a>
+        </section>
+
+        <section class="valuation-info">
+            <div>
+                <strong>Estimated Retail Stock Worth</strong>
+                <p>
+                    Valuation is calculated using current product selling prices
+                    multiplied by available stock quantities.
+                </p>
+            </div>
+            <span class="valuation-label">SELLING-PRICE BASED</span>
+        </section>
+
+        <section class="metrics-grid">
+
+            <div class="metric-card">
+                <span class="metric-label">Total Inventory Worth</span>
+                <h2>₹{{ "{:,.2f}".format(summary.total_value) }}</h2>
+                <p>Estimated retail stock value</p>
+            </div>
+
+            <div class="metric-card">
+                <span class="metric-label">Total Products</span>
+                <h2>{{ summary.total_products }}</h2>
+                <p>Products in inventory</p>
+            </div>
+
+            <div class="metric-card">
+                <span class="metric-label">Total Stock Units</span>
+                <h2>{{ "{:,}".format(summary.total_quantity) }}</h2>
+                <p>Combined available quantity</p>
+            </div>
+
+            <div class="metric-card">
+                <span class="metric-label">Average Selling Price</span>
+                <h2>₹{{ "{:,.2f}".format(summary.average_price) }}</h2>
+                <p>Average price per product</p>
+            </div>
+
+        </section>
+
+        <section class="valuation-columns">
+
+            <div class="report-card">
+                <div class="section-heading">
+                    <div>
+                        <h2>Highest Value Products</h2>
+                        <p>Top 5 products by total stock worth.</p>
+                    </div>
+                </div>
+
+                <div class="table-wrapper">
+                    <table class="orders-table">
+                        <thead>
+                            <tr>
+                                <th>Product</th>
+                                <th>Quantity</th>
+                                <th>Stock Value</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {% for product in highest_value_products %}
+                            <tr>
+                                <td>
+                                    <strong>{{ product.name }}</strong>
+                                    <small class="category-label">
+                                        {{ product.sku or "No SKU" }}
+                                    </small>
+                                </td>
+                                <td>{{ product.quantity }}</td>
+                                <td>
+                                    <strong>₹{{ "{:,.2f}".format(product.stock_value) }}</strong>
+                                </td>
+                            </tr>
+                            {% else %}
+                            <tr>
+                                <td colspan="3" class="empty-cell">
+                                    No products available.
+                                </td>
+                            </tr>
+                            {% endfor %}
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+
+            <div class="report-card">
+                <div class="section-heading">
+                    <div>
+                        <h2>Lowest Value Products</h2>
+                        <p>5 products with the lowest total stock worth.</p>
+                    </div>
+                </div>
+
+                <div class="table-wrapper">
+                    <table class="orders-table">
+                        <thead>
+                            <tr>
+                                <th>Product</th>
+                                <th>Quantity</th>
+                                <th>Stock Value</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {% for product in lowest_value_products %}
+                            <tr>
+                                <td>
+                                    <strong>{{ product.name }}</strong>
+                                    <small class="category-label">
+                                        {{ product.sku or "No SKU" }}
+                                    </small>
+                                </td>
+                                <td>{{ product.quantity }}</td>
+                                <td>
+                                    <strong>₹{{ "{:,.2f}".format(product.stock_value) }}</strong>
+                                </td>
+                            </tr>
+                            {% else %}
+                            <tr>
+                                <td colspan="3" class="empty-cell">
+                                    No products available.
+                                </td>
+                            </tr>
+                            {% endfor %}
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+
+        </section>
+
+        <section class="report-card">
+
+            <div class="section-heading">
+                <div>
+                    <h2>Category-wise Valuation</h2>
+                    <p>Compare inventory worth across product categories.</p>
+                </div>
+            </div>
+
+            <div class="table-wrapper">
+                <table class="orders-table">
+                    <thead>
+                        <tr>
+                            <th>Category</th>
+                            <th>Products</th>
+                            <th>Total Quantity</th>
+                            <th>Stock Value</th>
+                        </tr>
+                    </thead>
+
+                    <tbody>
+                        {% for category in categories %}
+                        <tr>
+                            <td>
+                                <strong>{{ category.category or "Uncategorised" }}</strong>
+                            </td>
+                            <td>{{ category.product_count }}</td>
+                            <td>{{ "{:,}".format(category.total_quantity) }}</td>
+                            <td>
+                                <strong>₹{{ "{:,.2f}".format(category.stock_value) }}</strong>
+                            </td>
+                        </tr>
+                        {% else %}
+                        <tr>
+                            <td colspan="4" class="empty-cell">
+                                No category data available.
+                            </td>
+                        </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+
+        </section>
+
+        <section class="report-card">
+
+            <div class="section-heading">
+                <div>
+                    <h2>Complete Product Valuation</h2>
+                    <p>Detailed selling-price-based stock worth for every product.</p>
+                </div>
+                <span class="product-count">
+                    {{ products|length }} Products
+                </span>
+            </div>
+
+            <div class="table-wrapper">
+                <table class="orders-table valuation-table">
+                    <thead>
+                        <tr>
+                            <th>SKU</th>
+                            <th>Product Name</th>
+                            <th>Category</th>
+                            <th>Quantity</th>
+                            <th>Selling Price</th>
+                            <th>Stock Value</th>
+                        </tr>
+                    </thead>
+
+                    <tbody>
+                        {% for product in products %}
+                        <tr>
+                            <td>{{ product.sku or "—" }}</td>
+                            <td><strong>{{ product.name }}</strong></td>
+                            <td>{{ product.category or "Uncategorised" }}</td>
+                            <td>{{ "{:,}".format(product.quantity) }}</td>
+                            <td>₹{{ "{:,.2f}".format(product.price) }}</td>
+                            <td>
+                                <strong>₹{{ "{:,.2f}".format(product.stock_value) }}</strong>
+                            </td>
+                        </tr>
+                        {% else %}
+                        <tr>
+                            <td colspan="6" class="empty-cell">
+                                No products found in inventory.
+                            </td>
+                        </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+
+        </section>
+
+        <section class="valuation-note">
+            <h3>Understanding Inventory Valuation</h3>
+            <ul>
+                <li>Product stock value = current quantity × current selling price.</li>
+                <li>Total inventory worth = sum of stock values of all products.</li>
+                <li>Category valuation groups stock worth by product category.</li>
+                <li>Highest and lowest value lists are based on total stock value, not unit price.</li>
+            </ul>
+            <p>
+                <strong>Important:</strong> This is an estimated retail stock worth,
+                not an accounting inventory-cost valuation. Actual purchase costs
+                and profit margins are not calculated here.
+            </p>
+        </section>
+
+    </main>
+
+</div>
+
+</body>
+</html>
