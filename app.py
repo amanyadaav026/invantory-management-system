@@ -2220,6 +2220,173 @@ def export_sales_reports():
         }
     )
 
+@app.route("/inventory-forecast")
+@admin_required
+def inventory_forecast():
+    conn = get_db()
+
+    today = datetime.utcnow().date()
+    start_30 = (today - timedelta(days=29)).isoformat()
+    start_90 = (today - timedelta(days=89)).isoformat()
+    today_str = today.isoformat()
+
+    forecast_rows = conn.execute("""
+        WITH sales AS (
+            SELECT
+                sii.product_id,
+                SUM(
+                    CASE
+                        WHEN DATE(si.invoice_date) >= DATE(?)
+                        THEN sii.quantity
+                        ELSE 0
+                    END
+                ) AS sold_30,
+                SUM(sii.quantity) AS sold_90
+            FROM sales_invoice_items sii
+            JOIN sales_invoices si
+                ON si.id = sii.invoice_id
+            WHERE si.status = 'Completed'
+                AND sii.product_id IS NOT NULL
+                AND DATE(si.invoice_date) >= DATE(?)
+                AND DATE(si.invoice_date) <= DATE(?)
+            GROUP BY sii.product_id
+        ),
+        returned AS (
+            SELECT
+                COALESCE(sri.product_id, sii.product_id) AS product_id,
+                SUM(
+                    CASE
+                        WHEN DATE(si.invoice_date) >= DATE(?)
+                        THEN sri.quantity
+                        ELSE 0
+                    END
+                ) AS returned_30,
+                SUM(sri.quantity) AS returned_90
+            FROM sales_return_items sri
+            JOIN sales_returns sr
+                ON sr.id = sri.return_id
+            JOIN sales_invoice_items sii
+                ON sii.id = sri.invoice_item_id
+            JOIN sales_invoices si
+                ON si.id = sii.invoice_id
+            WHERE si.status = 'Completed'
+                AND DATE(si.invoice_date) >= DATE(?)
+                AND DATE(si.invoice_date) <= DATE(?)
+            GROUP BY COALESCE(sri.product_id, sii.product_id)
+        )
+        SELECT
+            p.id,
+            p.name,
+            p.sku,
+            p.category,
+            p.quantity,
+            p.reorder_level,
+            COALESCE(s.sold_30, 0) AS sold_30,
+            COALESCE(s.sold_90, 0) AS sold_90,
+            COALESCE(r.returned_30, 0) AS returned_30,
+            COALESCE(r.returned_90, 0) AS returned_90
+        FROM products p
+        LEFT JOIN sales s
+            ON s.product_id = p.id
+        LEFT JOIN returned r
+            ON r.product_id = p.id
+        ORDER BY p.name COLLATE NOCASE
+    """, (
+        start_30, start_90, today_str,
+        start_30, start_90, today_str
+    )).fetchall()
+
+    products = []
+
+    for row in forecast_rows:
+        product = dict(row)
+
+        net_sold_30 = max(
+            0, product["sold_30"] - product["returned_30"]
+        )
+        net_sold_90 = max(
+            0, product["sold_90"] - product["returned_90"]
+        )
+
+        daily_demand_30 = net_sold_30 / 30
+        daily_demand_90 = net_sold_90 / 90
+
+        # Use recent demand when available; otherwise use 90-day history.
+        if net_sold_30 > 0:
+            daily_demand = daily_demand_30
+        elif net_sold_90 > 0:
+            daily_demand = daily_demand_90
+        else:
+            daily_demand = 0
+
+        if daily_demand > 0:
+            stock_coverage = round(
+                product["quantity"] / daily_demand, 1
+            )
+            forecast_30 = math.ceil(daily_demand * 30)
+        else:
+            stock_coverage = None
+            forecast_30 = 0
+
+        suggested_reorder = max(
+            0,
+            forecast_30 + product["reorder_level"] - product["quantity"]
+        )
+
+        if product["quantity"] <= product["reorder_level"]:
+            status = "Reorder Now"
+        elif daily_demand == 0:
+            status = "Insufficient Data"
+        elif stock_coverage <= 7:
+            status = "Low Coverage"
+        else:
+            status = "Healthy"
+
+        product.update({
+            "net_sold_30": net_sold_30,
+            "net_sold_90": net_sold_90,
+            "daily_demand": round(daily_demand, 2),
+            "stock_coverage": stock_coverage,
+            "forecast_30": forecast_30,
+            "suggested_reorder": suggested_reorder,
+            "status": status
+        })
+
+        products.append(product)
+
+    products.sort(
+        key=lambda p: (
+            0 if p["status"] == "Reorder Now"
+            else 1 if p["status"] == "Low Coverage"
+            else 2 if p["status"] == "Insufficient Data"
+            else 3,
+            p["name"].lower()
+        )
+    )
+
+    summary = {
+        "total_products": len(products),
+        "reorder_now": sum(
+            1 for p in products if p["status"] == "Reorder Now"
+        ),
+        "low_coverage": sum(
+            1 for p in products if p["status"] == "Low Coverage"
+        ),
+        "insufficient_data": sum(
+            1 for p in products
+            if p["status"] == "Insufficient Data"
+        )
+    }
+
+    return render_template(
+        "inventory_forecast.html",
+        products=products,
+        summary=summary,
+        start_30=start_30,
+        start_90=start_90,
+        today=today_str
+    )
+
 @app.route("/purchase-orders", methods=["GET", "POST"])
 @admin_required
 def purchase_orders():

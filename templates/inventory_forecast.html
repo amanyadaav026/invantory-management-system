@@ -1,0 +1,190 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+
+    <title>Inventory Forecast | StockTrack</title>
+
+    <link rel="stylesheet"
+          href="{{ url_for('static', filename='css/sales.css') }}">
+
+    <link rel="stylesheet"
+          href="{{ url_for('static', filename='css/inventory_forecast.css') }}">
+</head>
+<body>
+
+<div class="page-container">
+
+    <header class="topbar">
+        <a href="{{ url_for('home') }}" class="brand">◆ StockTrack</a>
+        <a href="{{ url_for('home') }}" class="back-link">← Dashboard</a>
+    </header>
+
+    <main class="main-content">
+
+        <section class="page-heading">
+            <div>
+                <p class="eyebrow">INVENTORY INTELLIGENCE</p>
+                <h1>Inventory Forecasting</h1>
+                <p class="subtitle">
+                    Analyse product demand, estimate stock coverage and plan replenishment.
+                </p>
+            </div>
+        </section>
+
+        <section class="forecast-info">
+            <div>
+                <strong>Forecast period: 30 days</strong>
+                <p>
+                    Demand estimates use completed sales from the last 30 and 90 days.
+                    Customer returns are deducted from historical sales.
+                </p>
+            </div>
+            <span class="data-period">
+                {{ start_90 }} to {{ today }}
+            </span>
+        </section>
+
+        <section class="metrics-grid">
+
+            <div class="metric-card">
+                <span class="metric-label">Total Products</span>
+                <h2>{{ summary.total_products }}</h2>
+                <p>Products analysed</p>
+            </div>
+
+            <div class="metric-card">
+                <span class="metric-label">Reorder Required</span>
+                <h2>{{ summary.reorder_now }}</h2>
+                <p>At or below reorder level</p>
+            </div>
+
+            <div class="metric-card">
+                <span class="metric-label">Low Stock Coverage</span>
+                <h2>{{ summary.low_coverage }}</h2>
+                <p>Estimated coverage of 7 days or less</p>
+            </div>
+
+            <div class="metric-card">
+                <span class="metric-label">Insufficient Data</span>
+                <h2>{{ summary.insufficient_data }}</h2>
+                <p>No recent net sales demand</p>
+            </div>
+
+        </section>
+
+        <section class="report-card">
+
+            <div class="section-heading">
+                <div>
+                    <h2>Product Demand & Stock Forecast</h2>
+                    <p>
+                        Review historical demand, current inventory and suggested replenishment.
+                    </p>
+                </div>
+            </div>
+
+            <div class="table-wrapper">
+                <table class="orders-table forecast-table">
+                    <thead>
+                        <tr>
+                            <th>Product</th>
+                            <th>SKU</th>
+                            <th>Current Stock</th>
+                            <th>Reorder Level</th>
+                            <th>Net Sold (30d)</th>
+                            <th>Net Sold (90d)</th>
+                            <th>Daily Demand</th>
+                            <th>30d Forecast</th>
+                            <th>Stock Coverage</th>
+                            <th>Suggested Reorder</th>
+                            <th>Status</th>
+                        </tr>
+                    </thead>
+
+                    <tbody>
+                        {% for product in products %}
+                        <tr>
+                            <td>
+                                <strong>{{ product.name }}</strong>
+                                <small class="category-label">
+                                    {{ product.category or "Uncategorised" }}
+                                </small>
+                            </td>
+
+                            <td>{{ product.sku or "—" }}</td>
+                            <td>{{ product.quantity }}</td>
+                            <td>{{ product.reorder_level }}</td>
+                            <td>{{ product.net_sold_30 }}</td>
+                            <td>{{ product.net_sold_90 }}</td>
+
+                            <td>
+                                {{ "%.2f"|format(product.daily_demand) }}
+                            </td>
+
+                            <td>{{ product.forecast_30 }}</td>
+
+                            <td>
+                                {% if product.stock_coverage is not none %}
+                                    {{ product.stock_coverage }} days
+                                {% else %}
+                                    —
+                                {% endif %}
+                            </td>
+
+                            <td>
+                                <strong>{{ product.suggested_reorder }}</strong>
+                            </td>
+
+                            <td>
+                                <span class="forecast-status
+                                    {% if product.status == 'Reorder Now' %}
+                                        status-danger
+                                    {% elif product.status == 'Low Coverage' %}
+                                        status-warning
+                                    {% elif product.status == 'Healthy' %}
+                                        status-healthy
+                                    {% else %}
+                                        status-neutral
+                                    {% endif %}">
+                                    {{ product.status }}
+                                </span>
+                            </td>
+                        </tr>
+
+                        {% else %}
+                        <tr>
+                            <td colspan="11" class="empty-cell">
+                                No products available for forecasting.
+                            </td>
+                        </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+
+        </section>
+
+        <section class="forecast-note">
+            <h3>How these estimates work</h3>
+            <ul>
+                <li>Net demand = completed invoice quantities minus returned quantities.</li>
+                <li>Recent 30-day average demand is preferred when available.</li>
+                <li>If there are no net sales in 30 days, the 90-day average is used.</li>
+                <li>Stock coverage = current stock divided by estimated daily demand.</li>
+                <li>Suggested reorder = 30-day forecast + reorder level − current stock, minimum zero.</li>
+            </ul>
+            <p>
+                These are historical demand estimates, not guaranteed predictions.
+                Products without sales history may need manual review.
+            </p>
+        </section>
+
+    </main>
+
+</div>
+
+</body>
+</html>

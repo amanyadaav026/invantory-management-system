@@ -5099,3 +5099,96 @@ def test_staff_cannot_access_sales_reports(client):
 
     assert response.status_code == 302
     assert "/" in response.location
+
+
+def test_admin_can_open_inventory_forecast(client):
+    setup_sales_data(client)
+
+    response = client.get("/inventory-forecast")
+
+    assert response.status_code == 200
+    assert b"Inventory Forecasting" in response.data
+    assert b"Sales Test Product" in response.data
+
+
+def test_staff_cannot_access_inventory_forecast(client):
+    from app import create_user, get_db
+
+    with client.application.app_context():
+        assert create_user(
+            "forecast_staff",
+            "StaffPassword123!"
+        )
+
+        conn = get_db()
+        conn.execute(
+            "UPDATE users SET role = 'staff' WHERE username = ?",
+            ("forecast_staff",)
+        )
+        conn.commit()
+
+    client.post(
+        "/login",
+        data={
+            "username": "forecast_staff",
+            "password": "StaffPassword123!"
+        }
+    )
+
+    response = client.get("/inventory-forecast")
+
+    assert response.status_code == 302
+    assert "/" in response.location
+
+
+def test_inventory_forecast_calculates_sales_demand(client):
+    customer_id, product_id = setup_sales_data(client)
+
+    from app import get_db
+    from datetime import datetime
+
+    today = datetime.utcnow().date().isoformat()
+
+    client.post(
+        "/sales",
+        data={
+            "customer_id": str(customer_id),
+            "invoice_date": today,
+            "notes": "Forecast test sale",
+            "product_id": [str(product_id)],
+            "quantity": ["10"]
+        }
+    )
+
+    response = client.get("/inventory-forecast")
+
+    assert response.status_code == 200
+    assert b"Sales Test Product" in response.data
+    assert b"40" in response.data
+    assert b"10" in response.data
+    assert b"Healthy" in response.data
+
+
+def test_inventory_forecast_subtracts_returned_quantity(client):
+    customer_id, product_id, invoice_id, invoice_item_id = (
+        setup_sales_return_data(client)
+    )
+
+    client.post(
+        "/sales-returns",
+        data={
+            "invoice_id": str(invoice_id),
+            "invoice_item_id": [str(invoice_item_id)],
+            "quantity": ["3"],
+            "reason": "Forecast return test",
+            "return_date": "2026-12-20"
+        }
+    )
+
+    response = client.get("/inventory-forecast")
+
+    assert response.status_code == 200
+    assert b"Sales Test Product" in response.data
+    assert b"43" in response.data
+    assert b"7" in response.data
+    assert b"Healthy" in response.data

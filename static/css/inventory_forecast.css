@@ -1,0 +1,142 @@
+
+/* Inventory Forecast - StockTrack */
+
+.forecast-info {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 20px;
+    padding: 20px 24px;
+    margin-bottom: 24px;
+    background: #f0f5ff;
+    border: 1px solid #dbe7ff;
+    border-radius: 12px;
+}
+
+.forecast-info strong {
+    display: block;
+    color: #193b70;
+    font-size: 15px;
+    margin-bottom: 6px;
+}
+
+.forecast-info p {
+    color: #64748b;
+    font-size: 13px;
+    margin: 0;
+    line-height: 1.6;
+}
+
+.data-period {
+    flex-shrink: 0;
+    color: #475569;
+    font-size: 12px;
+    font-weight: 600;
+    background: #ffffff;
+    border: 1px solid #dbe3ef;
+    padding: 9px 12px;
+    border-radius: 8px;
+}
+
+.forecast-table {
+    min-width: 1250px;
+}
+
+.forecast-table th {
+    white-space: nowrap;
+}
+
+.forecast-table td {
+    vertical-align: middle;
+}
+
+.forecast-table td strong {
+    display: block;
+}
+
+.category-label {
+    display: block;
+    margin-top: 5px;
+    color: #94a3b8;
+    font-size: 11px;
+}
+
+.forecast-status {
+    display: inline-block;
+    white-space: nowrap;
+    padding: 6px 10px;
+    border-radius: 20px;
+    font-size: 11px;
+    font-weight: 700;
+}
+
+.status-danger {
+    color: #b91c1c;
+    background: #fee2e2;
+}
+
+.status-warning {
+    color: #92400e;
+    background: #fef3c7;
+}
+
+.status-healthy {
+    color: #166534;
+    background: #dcfce7;
+}
+
+.status-neutral {
+    color: #475569;
+    background: #e2e8f0;
+}
+
+.forecast-note {
+    margin-top: 24px;
+    padding: 22px 24px;
+    background: #ffffff;
+    border: 1px solid #e2e8f0;
+    border-radius: 12px;
+}
+
+.forecast-note h3 {
+    color: #1e293b;
+    font-size: 16px;
+    margin: 0 0 14px;
+}
+
+.forecast-note ul {
+    padding-left: 20px;
+    margin: 0 0 14px;
+}
+
+.forecast-note li {
+    color: #64748b;
+    font-size: 13px;
+    line-height: 1.8;
+}
+
+.forecast-note p {
+    color: #64748b;
+    font-size: 12px;
+    line-height: 1.6;
+    margin: 0;
+    padding-top: 12px;
+    border-top: 1px solid #e2e8f0;
+}
+
+@media (max-width: 768px) {
+    .forecast-info {
+        align-items: flex-start;
+        flex-direction: column;
+        padding: 16px;
+    }
+
+    .data-period {
+        max-width: 100%;
+        overflow-wrap: anywhere;
+    }
+
+    .forecast-note {
+        padding: 18px;
+    }
+}
