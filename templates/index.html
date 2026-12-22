@@ -66,6 +66,9 @@
                 <a class="nav-link" href="{{ url_for('barcode_management') }}">
                     <span class="nav-icon">▤</span> Barcode & QR Management
                 </a>
+                <a class="nav-link" href="{{ url_for('batch_management') }}">
+                    <span class="nav-icon">🧪</span> Batch Management
+                </a>
                 <a class="nav-link" href="{{ url_for('user_management') }}">
                     <span class="nav-icon">👥</span> User Management
                 </a>
@@ -211,6 +214,87 @@
                                 <p>No low-stock or out-of-stock products need attention.</p>
                             </div>
                         </div>
+                    {% endif %}
+
+                    {% if session.get('role') == 'admin' %}
+                        {% if expiry_alerts.expired_batches or expiry_alerts.expiring_batches %}
+                            <div class="stock-alerts-list" style="margin-top: 16px;">
+                                <div class="section-heading">
+                                    <div>
+                                        <h2>⏳ Batch Expiry Alerts</h2>
+                                        <p>Expired and upcoming batch expirations.</p>
+                                    </div>
+                                    <a href="{{ url_for('batch_management') }}"
+                                       class="alert-view-link">Manage Batches</a>
+                                </div>
+
+                                {% if expiry_alerts.expired_batches %}
+                                    <div class="stock-alert-item alert-out">
+                                        <div class="alert-icon">!</div>
+                                        <div class="alert-details">
+                                            <strong>Expired Stock Detected</strong>
+                                            <p>
+                                                {{ expiry_alerts.expired_batches }} batches
+                                                contain {{ expiry_alerts.expired_units }}
+                                                expired units.
+                                            </p>
+                                        </div>
+                                        <a href="{{ url_for('batch_management', status='expired') }}"
+                                           class="alert-view-link">View</a>
+                                    </div>
+
+                                    {% for batch in expiry_alerts.expired_products %}
+                                        <div class="stock-alert-item alert-out">
+                                            <div class="alert-icon">!</div>
+                                            <div class="alert-details">
+                                                <strong>{{ batch.product_name }}</strong>
+                                                <span>
+                                                    SKU: {{ batch.sku }} ·
+                                                    Batch: {{ batch.batch_number }}
+                                                </span>
+                                                <p>Expired on {{ batch.expiry_date }}</p>
+                                            </div>
+                                            <span class="alert-quantity">
+                                                {{ batch.quantity }} units
+                                            </span>
+                                        </div>
+                                    {% endfor %}
+                                {% endif %}
+
+                                {% if expiry_alerts.expiring_batches %}
+                                    <div class="stock-alert-item alert-low">
+                                        <div class="alert-icon">!</div>
+                                        <div class="alert-details">
+                                            <strong>Stock Expiring Soon</strong>
+                                            <p>
+                                                {{ expiry_alerts.expiring_batches }} batches
+                                                contain {{ expiry_alerts.expiring_units }}
+                                                units expiring within 30 days.
+                                            </p>
+                                        </div>
+                                        <a href="{{ url_for('batch_management', status='expiring') }}"
+                                           class="alert-view-link">View</a>
+                                    </div>
+
+                                    {% for batch in expiry_alerts.expiring_products %}
+                                        <div class="stock-alert-item alert-low">
+                                            <div class="alert-icon">!</div>
+                                            <div class="alert-details">
+                                                <strong>{{ batch.product_name }}</strong>
+                                                <span>
+                                                    SKU: {{ batch.sku }} ·
+                                                    Batch: {{ batch.batch_number }}
+                                                </span>
+                                                <p>Expires on {{ batch.expiry_date }}</p>
+                                            </div>
+                                            <span class="alert-quantity">
+                                                {{ batch.quantity }} units
+                                            </span>
+                                        </div>
+                                    {% endfor %}
+                                {% endif %}
+                            </div>
+                        {% endif %}
                     {% endif %}
 
                     <script type="application/json" id="analytics-chart-data">

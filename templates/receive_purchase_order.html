@@ -77,6 +77,9 @@
                             <th>Already Received</th>
                             <th>Remaining</th>
                             <th>Receiving Now</th>
+                            <th>Batch Number</th>
+                            <th>Manufacturing Date</th>
+                            <th>Expiry Date</th>
                         </tr>
                     </thead>
 
@@ -94,7 +97,6 @@
                             </td>
 
                             <td>{{ item.quantity }}</td>
-
                             <td>{{ item.received_quantity }}</td>
 
                             <td>
@@ -110,6 +112,29 @@
                                     step="1"
                                     value="0"
                                     required
+                                >
+                            </td>
+
+                            <td>
+                                <input
+                                    type="text"
+                                    name="batch_number_{{ item.id }}"
+                                    placeholder="Batch number"
+                                    maxlength="50"
+                                >
+                            </td>
+
+                            <td>
+                                <input
+                                    type="date"
+                                    name="manufacturing_date_{{ item.id }}"
+                                >
+                            </td>
+
+                            <td>
+                                <input
+                                    type="date"
+                                    name="expiry_date_{{ item.id }}"
                                 >
                             </td>
                         </tr>

@@ -1,0 +1,227 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+
+    <title>Batch Management | StockTrack</title>
+
+    <link rel="stylesheet"
+          href="{{ url_for('static', filename='css/sales.css') }}">
+
+    <link rel="stylesheet"
+          href="{{ url_for('static', filename='css/batches.css') }}">
+</head>
+<body>
+
+<div class="page-container">
+
+    <header class="topbar">
+        <a href="{{ url_for('home') }}" class="brand">◆ StockTrack</a>
+        <a href="{{ url_for('home') }}" class="back-link">← Dashboard</a>
+    </header>
+
+    <main class="main-content">
+
+        <section class="page-heading">
+            <div>
+                <p class="eyebrow">INVENTORY CONTROL</p>
+                <h1>Batch Management</h1>
+                <p class="subtitle">
+                    Monitor product batches, expiry dates and batch-wise stock.
+                </p>
+            </div>
+        </section>
+
+        <section class="metrics-grid">
+
+            <div class="metric-card">
+                <span class="metric-label">Total Batches</span>
+                <h2>{{ summary.total_batches or 0 }}</h2>
+                <p>All recorded batches</p>
+            </div>
+
+            <div class="metric-card">
+                <span class="metric-label">Stocked Batches</span>
+                <h2>{{ summary.stocked_batches or 0 }}</h2>
+                <p>Batches with available stock</p>
+            </div>
+
+            <div class="metric-card warning-metric">
+                <span class="metric-label">Expiring Soon</span>
+                <h2>{{ summary.expiring_batches or 0 }}</h2>
+                <p>Expiry within 30 days</p>
+            </div>
+
+            <div class="metric-card danger-metric">
+                <span class="metric-label">Expired Stock</span>
+                <h2>{{ summary.expired_units or 0 }}</h2>
+                <p>{{ summary.expired_batches or 0 }} expired batches</p>
+            </div>
+
+        </section>
+
+        {% if summary.expired_units and summary.expired_units > 0 %}
+        <section class="expiry-alert expired-alert">
+            <strong>Expired stock detected</strong>
+            <p>
+                {{ summary.expired_units }} units belong to expired batches.
+                Review these batches and remove them from saleable inventory.
+            </p>
+        </section>
+        {% endif %}
+
+        {% if summary.expiring_batches and summary.expiring_batches > 0 %}
+        <section class="expiry-alert warning-alert">
+            <strong>Expiry approaching</strong>
+            <p>
+                {{ summary.expiring_batches }} batches will expire within
+                the next 30 days.
+            </p>
+        </section>
+        {% endif %}
+
+        <section class="report-card">
+
+            <div class="section-heading">
+                <div>
+                    <h2>Product Batches</h2>
+                    <p>Search and monitor individual batch records.</p>
+                </div>
+            </div>
+
+            <form method="GET" action="{{ url_for('batch_management') }}"
+                  class="filter-form">
+
+                <input
+                    type="text"
+                    name="search"
+                    value="{{ search }}"
+                    placeholder="Search product, SKU or batch number..."
+                >
+
+                <select name="status">
+                    <option value="all"
+                        {% if status_filter == "all" %}selected{% endif %}>
+                        All Batches
+                    </option>
+
+                    <option value="active"
+                        {% if status_filter == "active" %}selected{% endif %}>
+                        Active
+                    </option>
+
+                    <option value="expiring"
+                        {% if status_filter == "expiring" %}selected{% endif %}>
+                        Expiring Soon
+                    </option>
+
+                    <option value="expired"
+                        {% if status_filter == "expired" %}selected{% endif %}>
+                        Expired
+                    </option>
+
+                    <option value="depleted"
+                        {% if status_filter == "depleted" %}selected{% endif %}>
+                        Depleted
+                    </option>
+                </select>
+
+                <button type="submit" class="primary-btn">
+                    Apply Filters
+                </button>
+
+                <a href="{{ url_for('batch_management') }}"
+                   class="reset-btn">
+                    Reset
+                </a>
+
+            </form>
+
+            <div class="table-wrapper">
+                <table class="orders-table">
+
+                    <thead>
+                        <tr>
+                            <th>Product</th>
+                            <th>Batch Number</th>
+                            <th>Manufacturing Date</th>
+                            <th>Expiry Date</th>
+                            <th>Quantity</th>
+                            <th>Status</th>
+                        </tr>
+                    </thead>
+
+                    <tbody>
+                        {% for batch in batches %}
+
+                        {% set expired = batch.expiry_date < today %}
+                        {% set expiring = batch.expiry_date >= today
+                            and batch.expiry_date <= expiry_limit %}
+
+                        <tr>
+                            <td>
+                                <strong>{{ batch.product_name }}</strong>
+                                <small class="category-label">
+                                    {{ batch.sku or "No SKU" }}
+                                </small>
+                            </td>
+
+                            <td>
+                                <strong>{{ batch.batch_number }}</strong>
+                            </td>
+
+                            <td>
+                                {{ batch.manufacturing_date or "—" }}
+                            </td>
+
+                            <td>{{ batch.expiry_date }}</td>
+
+                            <td>
+                                <strong>{{ batch.quantity }}</strong>
+                            </td>
+
+                            <td>
+                                {% if batch.quantity == 0 %}
+                                    <span class="status-badge depleted">
+                                        Depleted
+                                    </span>
+                                {% elif expired %}
+                                    <span class="status-badge expired">
+                                        Expired
+                                    </span>
+                                {% elif expiring %}
+                                    <span class="status-badge expiring">
+                                        Expiring Soon
+                                    </span>
+                                {% else %}
+                                    <span class="status-badge active">
+                                        Active
+                                    </span>
+                                {% endif %}
+                            </td>
+                        </tr>
+
+                        {% else %}
+                        <tr>
+                            <td colspan="6" class="empty-cell">
+                                No batch records found.
+                            </td>
+                        </tr>
+                        {% endfor %}
+                    </tbody>
+
+                </table>
+            </div>
+
+            <p class="table-footer">
+                Showing {{ batches|length }} batch records.
+            </p>
+
+        </section>
+
+    </main>
+</div>
+
+</body>
+</html>

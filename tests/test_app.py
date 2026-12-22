@@ -736,6 +736,59 @@ def test_admin_can_delete_product(client):
         assert "Delete Test Product" in log["details"]
         assert "ST-9999" in log["details"]
 
+def test_product_with_batches_cannot_be_deleted(client):
+    from app import create_user, get_db
+
+    with client.application.app_context():
+        assert create_user("batch_delete_admin", "BatchDelete123!")
+
+        conn = get_db()
+        conn.execute(
+            "UPDATE users SET role = 'admin' WHERE username = ?",
+            ("batch_delete_admin",)
+        )
+
+        cursor = conn.execute(
+            """
+            INSERT INTO products (name, category, quantity, price, sku)
+            VALUES (?, ?, ?, ?, ?)
+            """,
+            ("Protected Batch Product", "Testing", 10, 100, "ST-9994")
+        )
+        product_id = cursor.lastrowid
+
+        conn.execute(
+            """
+            INSERT INTO product_batches
+            (product_id, batch_number, expiry_date, quantity)
+            VALUES (?, ?, ?, ?)
+            """,
+            (product_id, "DELETE-TEST-01", "2027-12-31", 10)
+        )
+        conn.commit()
+
+    client.post(
+        "/login",
+        data={
+            "username": "batch_delete_admin",
+            "password": "BatchDelete123!"
+        }
+    )
+
+    response = client.post(f"/delete-product/{product_id}")
+
+    assert response.status_code == 302
+
+    with client.application.app_context():
+        conn = get_db()
+
+        product = conn.execute(
+            "SELECT id FROM products WHERE id = ?",
+            (product_id,)
+        ).fetchone()
+
+        assert product is not None
+
 def test_admin_can_edit_product(client):
     from app import create_user, get_db
 
@@ -815,6 +868,67 @@ def test_admin_can_edit_product(client):
         assert log is not None
         assert "Old Product" in log["details"]
         assert "Updated Product" in log["details"]
+
+def test_product_edit_rejects_quantity_below_batch_stock(client):
+    from app import create_user, get_db
+
+    with client.application.app_context():
+        assert create_user("batch_edit_admin", "BatchEdit123!")
+
+        conn = get_db()
+        conn.execute(
+            "UPDATE users SET role = 'admin' WHERE username = ?",
+            ("batch_edit_admin",)
+        )
+
+        cursor = conn.execute(
+            """
+            INSERT INTO products (name, category, quantity, price, sku)
+            VALUES (?, ?, ?, ?, ?)
+            """,
+            ("Batch Edit Product", "Testing", 20, 100, "ST-9995")
+        )
+        product_id = cursor.lastrowid
+
+        conn.execute(
+            """
+            INSERT INTO product_batches
+            (product_id, batch_number, expiry_date, quantity)
+            VALUES (?, ?, ?, ?)
+            """,
+            (product_id, "BATCH-EDIT-01", "2027-12-31", 10)
+        )
+        conn.commit()
+
+    client.post(
+        "/login",
+        data={
+            "username": "batch_edit_admin",
+            "password": "BatchEdit123!"
+        }
+    )
+
+    response = client.post(
+        f"/edit-product/{product_id}",
+        data={
+            "name": "Batch Edit Product",
+            "category": "Testing",
+            "quantity": "5",
+            "price": "100",
+            "reorder_level": "5"
+        }
+    )
+
+    assert response.status_code == 302
+
+    with client.application.app_context():
+        conn = get_db()
+        product = conn.execute(
+            "SELECT quantity FROM products WHERE id = ?",
+            (product_id,)
+        ).fetchone()
+
+        assert product["quantity"] == 20
 
 def test_duplicate_product_rejected_during_edit(client):
     from app import create_user, get_db
@@ -1003,6 +1117,211 @@ def test_stock_out_updates_quantity_and_history(client):
         assert movement["quantity_change"] == 7
         assert movement["previous_quantity"] == 20
         assert movement["new_quantity"] == 13
+
+def test_manual_stock_out_deducts_batches_using_fefo(client):
+    from app import create_user, get_db
+
+    with client.application.app_context():
+        assert create_user("batch_stock_user", "BatchStockPassword123!")
+
+        conn = get_db()
+
+        cursor = conn.execute(
+            """
+            INSERT INTO products (name, category, quantity, price, sku)
+            VALUES (?, ?, ?, ?, ?)
+            """,
+            ("Batch Stock Product", "Testing", 30, 150, "ST-9992")
+        )
+        product_id = cursor.lastrowid
+
+        # Later expiry batch
+        conn.execute(
+            """
+            INSERT INTO product_batches (
+                product_id, batch_number, expiry_date, quantity
+            )
+            VALUES (?, ?, ?, ?)
+            """,
+            (product_id, "MANUAL-LATER", "2027-03-15", 10)
+        )
+
+        # Earlier expiry batch
+        conn.execute(
+            """
+            INSERT INTO product_batches (
+                product_id, batch_number, expiry_date, quantity
+            )
+            VALUES (?, ?, ?, ?)
+            """,
+            (product_id, "MANUAL-EARLIER", "2027-01-15", 10)
+        )
+
+        conn.commit()
+
+    client.post(
+        "/login",
+        data={
+            "username": "batch_stock_user",
+            "password": "BatchStockPassword123!"
+        }
+    )
+
+    response = client.post(
+        f"/update-stock/{product_id}",
+        data={
+            "quantity_change": "15",
+            "action": "out"
+        }
+    )
+
+    assert response.status_code == 302
+
+    with client.application.app_context():
+        conn = get_db()
+
+        product = conn.execute(
+            "SELECT quantity FROM products WHERE id = ?",
+            (product_id,)
+        ).fetchone()
+
+        batches = conn.execute(
+            """
+            SELECT batch_number, quantity
+            FROM product_batches
+            WHERE product_id = ?
+            ORDER BY expiry_date ASC
+            """,
+            (product_id,)
+        ).fetchall()
+
+        assert product["quantity"] == 15
+
+        # Earlier batch completely consumed.
+        assert batches[0]["batch_number"] == "MANUAL-EARLIER"
+        assert batches[0]["quantity"] == 0
+
+        # 5 units deducted from later batch.
+        assert batches[1]["batch_number"] == "MANUAL-LATER"
+        assert batches[1]["quantity"] == 5
+
+def test_manual_stock_out_uses_legacy_stock_after_batches(client):
+    from app import create_user, get_db
+
+    with client.application.app_context():
+        assert create_user("legacy_stock_user", "LegacyStockPassword123!")
+
+        conn = get_db()
+
+        cursor = conn.execute(
+            """
+            INSERT INTO products (name, category, quantity, price, sku)
+            VALUES (?, ?, ?, ?, ?)
+            """,
+            ("Legacy Stock Product", "Testing", 30, 100, "ST-9991")
+        )
+        product_id = cursor.lastrowid
+
+        conn.execute(
+            """
+            INSERT INTO product_batches (
+                product_id, batch_number, expiry_date, quantity
+            )
+            VALUES (?, ?, ?, ?)
+            """,
+            (product_id, "LEGACY-BATCH", "2027-02-15", 10)
+        )
+        conn.commit()
+
+    client.post(
+        "/login",
+        data={
+            "username": "legacy_stock_user",
+            "password": "LegacyStockPassword123!"
+        }
+    )
+
+    response = client.post(
+        f"/update-stock/{product_id}",
+        data={"quantity_change": "15", "action": "out"}
+    )
+
+    assert response.status_code == 302
+
+    with client.application.app_context():
+        conn = get_db()
+
+        product = conn.execute(
+            "SELECT quantity FROM products WHERE id = ?",
+            (product_id,)
+        ).fetchone()
+
+        batch = conn.execute(
+            "SELECT quantity FROM product_batches WHERE product_id = ?",
+            (product_id,)
+        ).fetchone()
+
+        assert product["quantity"] == 15
+        assert batch["quantity"] == 0
+
+def test_manual_stock_in_adds_to_legacy_stock_only(client):
+    from app import create_user, get_db
+
+    with client.application.app_context():
+        assert create_user("batch_stock_in_user", "BatchStockIn123!")
+
+        conn = get_db()
+
+        cursor = conn.execute(
+            """
+            INSERT INTO products (name, category, quantity, price, sku)
+            VALUES (?, ?, ?, ?, ?)
+            """,
+            ("Stock In Batch Product", "Testing", 20, 100, "ST-9990")
+        )
+        product_id = cursor.lastrowid
+
+        conn.execute(
+            """
+            INSERT INTO product_batches (
+                product_id, batch_number, expiry_date, quantity
+            )
+            VALUES (?, ?, ?, ?)
+            """,
+            (product_id, "STOCK-IN-BATCH", "2027-03-15", 10)
+        )
+        conn.commit()
+
+    client.post(
+        "/login",
+        data={
+            "username": "batch_stock_in_user",
+            "password": "BatchStockIn123!"
+        }
+    )
+
+    response = client.post(
+        f"/update-stock/{product_id}",
+        data={"quantity_change": "5", "action": "in"}
+    )
+
+    assert response.status_code == 302
+
+    with client.application.app_context():
+        conn = get_db()
+
+        product = conn.execute(
+            "SELECT quantity FROM products WHERE id = ?",
+            (product_id,)
+        ).fetchone()
+
+        batch = conn.execute(
+            "SELECT quantity FROM product_batches WHERE product_id = ?",
+            (product_id,)
+        ).fetchone()
+
+        assert product["quantity"] == 25
+        assert batch["quantity"] == 10
 
 def test_stock_out_cannot_exceed_available_quantity(client):
     from app import create_user, get_db
@@ -2911,6 +3230,72 @@ def test_admin_dashboard_displays_business_intelligence(client):
     assert b"Monthly sales, purchases and top-performing products." in response.data
     assert b"Best-Selling Products" in response.data
 
+def test_admin_dashboard_displays_batch_expiry_alerts(client):
+    from app import get_db
+    from datetime import datetime, timedelta
+
+    setup_sales_data(client)
+
+    today = datetime.utcnow().date()
+    expired_date = (today - timedelta(days=5)).isoformat()
+    expiring_date = (today + timedelta(days=5)).isoformat()
+
+    with client.application.app_context():
+        conn = get_db()
+
+        product_id = conn.execute(
+            "SELECT id FROM products WHERE name = ?",
+            ("Sales Test Product",)
+        ).fetchone()["id"]
+
+        conn.executemany(
+            """
+            INSERT INTO product_batches (
+                product_id, batch_number, expiry_date, quantity
+            )
+            VALUES (?, ?, ?, ?)
+            """,
+            [
+                (product_id, "DASH-EXPIRED-001", expired_date, 8),
+                (product_id, "DASH-EXPIRING-001", expiring_date, 12),
+            ]
+        )
+        conn.commit()
+
+    response = client.get("/")
+
+    assert response.status_code == 200
+    assert b"Batch Expiry Alerts" in response.data
+    assert b"Expired Stock Detected" in response.data
+    assert b"Stock Expiring Soon" in response.data
+    assert b"DASH-EXPIRED-001" in response.data
+    assert b"DASH-EXPIRING-001" in response.data
+    assert b"8" in response.data
+    assert b"12" in response.data
+
+def test_staff_dashboard_does_not_display_batch_expiry_alerts(client):
+    from app import create_user
+
+    with client.application.app_context():
+        assert create_user(
+            "expiry_staff",
+            "ExpiryPassword123!"
+        )
+
+    client.post(
+        "/login",
+        data={
+            "username": "expiry_staff",
+            "password": "ExpiryPassword123!"
+        }
+    )
+
+    response = client.get("/")
+
+    assert response.status_code == 200
+    assert b"Batch Expiry Alerts" not in response.data
+    assert b"Expired Stock Detected" not in response.data
+
 def test_stock_history_displays_movement_details(client):
     from app import create_user, get_db
 
@@ -3869,7 +4254,10 @@ def test_purchase_receiving_updates_stock_and_movement(client):
         "/purchase-orders/1/receive",
         data={
             "item_id": [str(item_id)],
-            "received_quantity": ["3"]
+            "received_quantity": ["3"],
+            f"batch_number_{item_id}": "BATCH-001",
+            f"manufacturing_date_{item_id}": "2026-01-01",
+            f"expiry_date_{item_id}": "2028-01-01"
         }
     )
 
@@ -3919,7 +4307,10 @@ def test_purchase_receiving_completes_order(client):
         "/purchase-orders/1/receive",
         data={
             "item_id": [str(item_id)],
-            "received_quantity": ["5"]
+            "received_quantity": ["5"],
+            f"batch_number_{item_id}": "BATCH-002",
+            f"manufacturing_date_{item_id}": "2026-01-01",
+            f"expiry_date_{item_id}": "2028-01-01"
         }
     )
 
@@ -3940,6 +4331,310 @@ def test_purchase_receiving_completes_order(client):
         assert product["quantity"] == 55
         assert order["status"] == "Received"
 
+def test_purchase_receiving_creates_product_batch(client):
+    product_id, item_id = create_ordered_purchase_order(client)
+
+    response = client.post(
+        "/purchase-orders/1/receive",
+        data={
+            "item_id": [str(item_id)],
+            "received_quantity": ["3"],
+            f"batch_number_{item_id}": "BATCH-TEST-001",
+            f"manufacturing_date_{item_id}": "2026-01-01",
+            f"expiry_date_{item_id}": "2028-01-01"
+        }
+    )
+
+    assert response.status_code == 302
+
+    from app import get_db
+
+    with client.application.app_context():
+        conn = get_db()
+
+        batch = conn.execute(
+            """
+            SELECT *
+            FROM product_batches
+            WHERE product_id = ?
+              AND batch_number = ?
+            """,
+            (product_id, "BATCH-TEST-001")
+        ).fetchone()
+
+        assert batch is not None
+        assert batch["quantity"] == 3
+        assert batch["manufacturing_date"] == "2026-01-01"
+        assert batch["expiry_date"] == "2028-01-01"
+
+def test_purchase_receiving_updates_existing_batch_quantity(client):
+    product_id, item_id = create_ordered_purchase_order(client)
+
+    batch_data = {
+        "item_id": [str(item_id)],
+        "received_quantity": ["2"],
+        f"batch_number_{item_id}": "BATCH-DUP-001",
+        f"manufacturing_date_{item_id}": "2026-01-01",
+        f"expiry_date_{item_id}": "2028-01-01"
+    }
+
+    client.post("/purchase-orders/1/receive", data=batch_data)
+
+    # Create another purchase order for the same product.
+    from app import get_db
+
+    with client.application.app_context():
+        conn = get_db()
+
+        supplier_id = conn.execute(
+            "SELECT id FROM suppliers LIMIT 1"
+        ).fetchone()["id"]
+
+        cursor = conn.execute(
+            """
+            INSERT INTO purchase_orders (
+                supplier_id, po_number, order_date, status
+            )
+            VALUES (?, ?, ?, ?)
+            """,
+            (supplier_id, "PO-TEST-002", "2026-12-22", "Ordered")
+        )
+
+        second_order_id = cursor.lastrowid
+
+        cursor = conn.execute(
+            """
+            INSERT INTO purchase_order_items (
+                purchase_order_id, product_id, product_name,
+                quantity, unit_price, line_total
+            )
+            VALUES (?, ?, ?, ?, ?, ?)
+            """,
+            (second_order_id, product_id, "Test Product", 3, 20, 60)
+        )
+
+        second_item_id = cursor.lastrowid
+        conn.commit()
+
+    client.post(
+        f"/purchase-orders/{second_order_id}/receive",
+        data={
+            "item_id": [str(second_item_id)],
+            "received_quantity": ["3"],
+            f"batch_number_{second_item_id}": "BATCH-DUP-001",
+            f"manufacturing_date_{second_item_id}": "2026-01-01",
+            f"expiry_date_{second_item_id}": "2028-01-01"
+        }
+    )
+
+    with client.application.app_context():
+        conn = get_db()
+
+        batches = conn.execute(
+            """
+            SELECT quantity
+            FROM product_batches
+            WHERE product_id = ?
+              AND batch_number = ?
+            """,
+            (product_id, "BATCH-DUP-001")
+        ).fetchall()
+
+        assert len(batches) == 1
+        assert batches[0]["quantity"] == 5
+
+def test_purchase_receiving_rejects_same_batch_with_different_dates(client):
+    product_id, item_id = create_ordered_purchase_order(client)
+
+    first_response = client.post(
+        "/purchase-orders/1/receive",
+        data={
+            "item_id": [str(item_id)],
+            "received_quantity": ["2"],
+            f"batch_number_{item_id}": "BATCH-DATE-001",
+            f"manufacturing_date_{item_id}": "2026-01-01",
+            f"expiry_date_{item_id}": "2028-01-01"
+        }
+    )
+
+    assert first_response.status_code == 302
+
+    from app import get_db
+
+    with client.application.app_context():
+        conn = get_db()
+
+        supplier_id = conn.execute(
+            "SELECT id FROM suppliers LIMIT 1"
+        ).fetchone()["id"]
+
+        cursor = conn.execute(
+            """
+            INSERT INTO purchase_orders (
+                supplier_id, po_number, order_date, status
+            )
+            VALUES (?, ?, ?, ?)
+            """,
+            (supplier_id, "PO-DATE-002", "2026-12-22", "Ordered")
+        )
+
+        second_order_id = cursor.lastrowid
+
+        cursor = conn.execute(
+            """
+            INSERT INTO purchase_order_items (
+                purchase_order_id, product_id, product_name,
+                quantity, unit_price, line_total
+            )
+            VALUES (?, ?, ?, ?, ?, ?)
+            """,
+            (second_order_id, product_id, "Test Product", 3, 20, 60)
+        )
+
+        second_item_id = cursor.lastrowid
+        conn.commit()
+
+    second_response = client.post(
+        f"/purchase-orders/{second_order_id}/receive",
+        data={
+            "item_id": [str(second_item_id)],
+            "received_quantity": ["3"],
+            f"batch_number_{second_item_id}": "BATCH-DATE-001",
+            f"manufacturing_date_{second_item_id}": "2026-01-01",
+            f"expiry_date_{second_item_id}": "2029-01-01"
+        }
+    )
+
+    assert second_response.status_code == 302
+
+    with client.application.app_context():
+        conn = get_db()
+
+        batch = conn.execute(
+            """
+            SELECT quantity, expiry_date
+            FROM product_batches
+            WHERE product_id = ?
+              AND batch_number = ?
+            """,
+            (product_id, "BATCH-DATE-001")
+        ).fetchone()
+
+        product = conn.execute(
+            "SELECT quantity FROM products WHERE id = ?",
+            (product_id,)
+        ).fetchone()
+
+        assert batch["quantity"] == 2
+        assert batch["expiry_date"] == "2028-01-01"
+        assert product["quantity"] == 52
+
+def test_purchase_receiving_rejects_missing_batch_number(client):
+    product_id, item_id = create_ordered_purchase_order(client)
+
+    response = client.post(
+        "/purchase-orders/1/receive",
+        data={
+            "item_id": [str(item_id)],
+            "received_quantity": ["3"],
+            f"expiry_date_{item_id}": "2028-01-01"
+        }
+    )
+
+    assert response.status_code == 302
+
+    from app import get_db
+
+    with client.application.app_context():
+        conn = get_db()
+
+        product = conn.execute(
+            "SELECT quantity FROM products WHERE id = ?",
+            (product_id,)
+        ).fetchone()
+
+        assert product["quantity"] == 50
+
+def test_purchase_receiving_rejects_missing_expiry_date(client):
+    product_id, item_id = create_ordered_purchase_order(client)
+
+    response = client.post(
+        "/purchase-orders/1/receive",
+        data={
+            "item_id": [str(item_id)],
+            "received_quantity": ["3"],
+            f"batch_number_{item_id}": "BATCH-NO-EXPIRY"
+        }
+    )
+
+    assert response.status_code == 302
+
+    from app import get_db
+
+    with client.application.app_context():
+        conn = get_db()
+
+        product = conn.execute(
+            "SELECT quantity FROM products WHERE id = ?",
+            (product_id,)
+        ).fetchone()
+
+        assert product["quantity"] == 50
+
+def test_purchase_receiving_rejects_invalid_expiry_date(client):
+    product_id, item_id = create_ordered_purchase_order(client)
+
+    response = client.post(
+        "/purchase-orders/1/receive",
+        data={
+            "item_id": [str(item_id)],
+            "received_quantity": ["3"],
+            f"batch_number_{item_id}": "BATCH-INVALID-DATE",
+            f"expiry_date_{item_id}": "invalid-date"
+        }
+    )
+
+    assert response.status_code == 302
+
+    from app import get_db
+
+    with client.application.app_context():
+        conn = get_db()
+
+        product = conn.execute(
+            "SELECT quantity FROM products WHERE id = ?",
+            (product_id,)
+        ).fetchone()
+
+        assert product["quantity"] == 50
+
+def test_purchase_receiving_rejects_manufacturing_date_after_expiry(client):
+    product_id, item_id = create_ordered_purchase_order(client)
+
+    response = client.post(
+        "/purchase-orders/1/receive",
+        data={
+            "item_id": [str(item_id)],
+            "received_quantity": ["3"],
+            f"batch_number_{item_id}": "BATCH-INVALID-MFG",
+            f"manufacturing_date_{item_id}": "2029-01-01",
+            f"expiry_date_{item_id}": "2028-01-01"
+        }
+    )
+
+    assert response.status_code == 302
+
+    from app import get_db
+
+    with client.application.app_context():
+        conn = get_db()
+
+        product = conn.execute(
+            "SELECT quantity FROM products WHERE id = ?",
+            (product_id,)
+        ).fetchone()
+
+        assert product["quantity"] == 50
 
 def test_purchase_receiving_rejects_over_receiving(client):
     product_id, item_id = create_ordered_purchase_order(client)
@@ -4329,6 +5024,287 @@ def test_admin_can_create_sales_invoice(client):
         assert item["quantity"] == 5
         assert item["unit_price"] == 100
 
+def test_sales_invoice_uses_fefo_batch_allocation(client):
+    customer_id, product_id = setup_sales_data(client)
+
+    from app import get_db
+
+    with client.application.app_context():
+        conn = get_db()
+
+        # Create two batches with different expiry dates.
+        conn.execute(
+            """
+            INSERT INTO product_batches (
+                product_id, batch_number, expiry_date, quantity
+            )
+            VALUES (?, ?, ?, ?)
+            """,
+            (product_id, "BATCH-LATER", "2027-02-15", 8)
+        )
+
+        conn.execute(
+            """
+            INSERT INTO product_batches (
+                product_id, batch_number, expiry_date, quantity
+            )
+            VALUES (?, ?, ?, ?)
+            """,
+            (product_id, "BATCH-EARLIER", "2027-01-15", 5)
+        )
+
+        conn.commit()
+
+        batches = conn.execute(
+            """
+            SELECT id, batch_number
+            FROM product_batches
+            WHERE product_id = ?
+            """,
+            (product_id,)
+        ).fetchall()
+
+        batch_ids = {
+            batch["batch_number"]: batch["id"]
+            for batch in batches
+        }
+
+    response = client.post(
+        "/sales",
+        data={
+            "customer_id": str(customer_id),
+            "invoice_date": "2026-12-22",
+            "notes": "",
+            "product_id": [str(product_id)],
+            "quantity": ["6"]
+        }
+    )
+
+    assert response.status_code == 302
+
+    with client.application.app_context():
+        conn = get_db()
+
+        allocations = conn.execute(
+            """
+            SELECT batch_id, quantity
+            FROM sales_invoice_batch_items
+            ORDER BY id ASC
+            """
+        ).fetchall()
+
+        earlier_batch = conn.execute(
+            """
+            SELECT quantity FROM product_batches
+            WHERE id = ?
+            """,
+            (batch_ids["BATCH-EARLIER"],)
+        ).fetchone()
+
+        later_batch = conn.execute(
+            """
+            SELECT quantity FROM product_batches
+            WHERE id = ?
+            """,
+            (batch_ids["BATCH-LATER"],)
+        ).fetchone()
+
+        assert len(allocations) == 2
+        assert allocations[0]["batch_id"] == batch_ids["BATCH-EARLIER"]
+        assert allocations[0]["quantity"] == 5
+        assert allocations[1]["batch_id"] == batch_ids["BATCH-LATER"]
+        assert allocations[1]["quantity"] == 1
+
+        assert earlier_batch["quantity"] == 0
+        assert later_batch["quantity"] == 7
+
+def test_sales_invoice_does_not_allocate_expired_batch(client):
+    customer_id, product_id = setup_sales_data(client)
+
+    from app import get_db
+
+    with client.application.app_context():
+        conn = get_db()
+
+        conn.execute(
+            """
+            INSERT INTO product_batches (
+                product_id, batch_number, expiry_date, quantity
+            )
+            VALUES (?, ?, ?, ?)
+            """,
+            (product_id, "EXPIRED-001", "2026-12-21", 10)
+        )
+
+        conn.execute(
+            """
+            INSERT INTO product_batches (
+                product_id, batch_number, expiry_date, quantity
+            )
+            VALUES (?, ?, ?, ?)
+            """,
+            (product_id, "VALID-001", "2027-06-15", 5)
+        )
+
+        conn.commit()
+
+    response = client.post(
+        "/sales",
+        data={
+            "customer_id": str(customer_id),
+            "invoice_date": "2026-12-22",
+            "notes": "",
+            "product_id": [str(product_id)],
+            "quantity": ["5"]
+        }
+    )
+
+    assert response.status_code == 302
+
+    with client.application.app_context():
+        conn = get_db()
+
+        allocations = conn.execute(
+            """
+            SELECT b.batch_number, s.quantity
+            FROM sales_invoice_batch_items s
+            JOIN product_batches b ON b.id = s.batch_id
+            """
+        ).fetchall()
+
+        assert len(allocations) == 1
+        assert allocations[0]["batch_number"] == "VALID-001"
+        assert allocations[0]["quantity"] == 5
+
+        expired_batch = conn.execute(
+            """
+            SELECT quantity FROM product_batches
+            WHERE batch_number = 'EXPIRED-001'
+            """
+        ).fetchone()
+
+        assert expired_batch["quantity"] == 10
+
+def test_sales_invoice_uses_legacy_stock_after_batches(client):
+    customer_id, product_id = setup_sales_data(client)
+
+    from app import get_db
+
+    with client.application.app_context():
+        conn = get_db()
+
+        # Total stock = 50, batch stock = 20, legacy stock = 30.
+        conn.execute(
+            """
+            INSERT INTO product_batches (
+                product_id, batch_number, expiry_date, quantity
+            )
+            VALUES (?, ?, ?, ?)
+            """,
+            (product_id, "BATCH-LEGACY-TEST", "2027-06-15", 20)
+        )
+        conn.commit()
+
+    response = client.post(
+        "/sales",
+        data={
+            "customer_id": str(customer_id),
+            "invoice_date": "2026-12-22",
+            "notes": "",
+            "product_id": [str(product_id)],
+            "quantity": ["25"]
+        }
+    )
+
+    assert response.status_code == 302
+
+    with client.application.app_context():
+        conn = get_db()
+
+        batch = conn.execute(
+            """
+            SELECT quantity FROM product_batches
+            WHERE product_id = ?
+            """,
+            (product_id,)
+        ).fetchone()
+
+        product = conn.execute(
+            """
+            SELECT quantity FROM products
+            WHERE id = ?
+            """,
+            (product_id,)
+        ).fetchone()
+
+        allocation = conn.execute(
+            """
+            SELECT quantity FROM sales_invoice_batch_items
+            """
+        ).fetchone()
+
+        assert batch["quantity"] == 0
+        assert product["quantity"] == 25
+        assert allocation["quantity"] == 20
+
+def test_sales_rejects_quantity_exceeding_non_expired_stock(client):
+    customer_id, product_id = setup_sales_data(client)
+
+    from app import get_db
+
+    with client.application.app_context():
+        conn = get_db()
+
+        conn.execute(
+            """
+            INSERT INTO product_batches (
+                product_id, batch_number, expiry_date, quantity
+            )
+            VALUES (?, ?, ?, ?)
+            """,
+            (product_id, "EXPIRED-TEST", "2026-12-21", 40)
+        )
+
+        conn.execute(
+            """
+            INSERT INTO product_batches (
+                product_id, batch_number, expiry_date, quantity
+            )
+            VALUES (?, ?, ?, ?)
+            """,
+            (product_id, "VALID-TEST", "2027-06-15", 5)
+        )
+
+        conn.commit()
+
+    response = client.post(
+        "/sales",
+        data={
+            "customer_id": str(customer_id),
+            "invoice_date": "2026-12-22",
+            "notes": "",
+            "product_id": [str(product_id)],
+            "quantity": ["11"]
+        }
+    )
+
+    assert response.status_code == 302
+
+    with client.application.app_context():
+        conn = get_db()
+
+        product = conn.execute(
+            "SELECT quantity FROM products WHERE id = ?",
+            (product_id,)
+        ).fetchone()
+
+        invoice = conn.execute(
+            "SELECT COUNT(*) FROM sales_invoices"
+        ).fetchone()[0]
+
+        assert product["quantity"] == 50
+        assert invoice == 0
+
 def test_sales_invoice_records_stock_movement(client):
     customer_id, product_id = setup_sales_data(client)
 
@@ -4587,7 +5563,6 @@ def test_staff_cannot_view_sales_invoice(client):
     assert response.status_code == 302
     assert "/" in response.location
 
-
 def setup_sales_return_data(client):
     customer_id, product_id = setup_sales_data(client)
 
@@ -4627,6 +5602,168 @@ def setup_sales_return_data(client):
 
     return customer_id, product_id, invoice["id"], invoice_item["id"]
 
+def test_sales_return_restores_original_batches(client):
+    customer_id, product_id = setup_sales_data(client)
+
+    from app import get_db
+
+    with client.application.app_context():
+        conn = get_db()
+
+        conn.execute(
+            """
+            INSERT INTO product_batches (
+                product_id, batch_number, expiry_date, quantity
+            )
+            VALUES (?, ?, ?, ?)
+            """,
+            (product_id, "RETURN-LATER", "2027-02-15", 8)
+        )
+
+        conn.execute(
+            """
+            INSERT INTO product_batches (
+                product_id, batch_number, expiry_date, quantity
+            )
+            VALUES (?, ?, ?, ?)
+            """,
+            (product_id, "RETURN-EARLIER", "2027-01-15", 5)
+        )
+
+        conn.commit()
+
+    # Sell 6 units: 5 from earlier batch, 1 from later batch.
+    client.post(
+        "/sales",
+        data={
+            "customer_id": str(customer_id),
+            "invoice_date": "2026-12-22",
+            "notes": "",
+            "product_id": [str(product_id)],
+            "quantity": ["6"]
+        }
+    )
+
+    with client.application.app_context():
+        conn = get_db()
+
+        invoice = conn.execute(
+            """
+            SELECT id FROM sales_invoices
+            WHERE customer_id = ?
+            ORDER BY id DESC LIMIT 1
+            """,
+            (customer_id,)
+        ).fetchone()
+
+        invoice_item = conn.execute(
+            """
+            SELECT id FROM sales_invoice_items
+            WHERE invoice_id = ?
+            """,
+            (invoice["id"],)
+        ).fetchone()
+
+    # First partial return: 4 units.
+    response = client.post(
+        "/sales-returns",
+        data={
+            "invoice_id": str(invoice["id"]),
+            "invoice_item_id": [str(invoice_item["id"])],
+            "quantity": ["4"],
+            "reason": "Partial return",
+            "return_date": "2026-12-22"
+        }
+    )
+
+    assert response.status_code == 302
+
+    # Second partial return: remaining 2 units.
+    response = client.post(
+        "/sales-returns",
+        data={
+            "invoice_id": str(invoice["id"]),
+            "invoice_item_id": [str(invoice_item["id"])],
+            "quantity": ["2"],
+            "reason": "Remaining return",
+            "return_date": "2026-12-22"
+        }
+    )
+
+    assert response.status_code == 302
+
+    with client.application.app_context():
+        conn = get_db()
+
+        batches = conn.execute(
+            """
+            SELECT batch_number, quantity
+            FROM product_batches
+            WHERE product_id = ?
+            ORDER BY expiry_date ASC
+            """,
+            (product_id,)
+        ).fetchall()
+
+        restored = conn.execute(
+            """
+            SELECT SUM(quantity)
+            FROM sales_return_batch_items
+            """
+        ).fetchone()[0]
+
+        assert batches[0]["batch_number"] == "RETURN-EARLIER"
+        assert batches[0]["quantity"] == 5
+
+        assert batches[1]["batch_number"] == "RETURN-LATER"
+        assert batches[1]["quantity"] == 8
+
+        assert restored == 6
+
+def test_sales_return_keeps_legacy_stock_unbatched(client):
+    customer_id, product_id, invoice_id, invoice_item_id = (
+        setup_sales_return_data(client)
+    )
+
+    response = client.post(
+        "/sales-returns",
+        data={
+            "invoice_id": str(invoice_id),
+            "invoice_item_id": [str(invoice_item_id)],
+            "quantity": ["3"],
+            "reason": "Legacy stock return",
+            "return_date": "2026-12-22"
+        }
+    )
+
+    assert response.status_code == 302
+
+    from app import get_db
+
+    with client.application.app_context():
+        conn = get_db()
+
+        product = conn.execute(
+            "SELECT quantity FROM products WHERE id = ?",
+            (product_id,)
+        ).fetchone()
+
+        batch_count = conn.execute(
+            """
+            SELECT COUNT(*)
+            FROM product_batches
+            WHERE product_id = ?
+            """,
+            (product_id,)
+        ).fetchone()[0]
+
+        batch_return_count = conn.execute(
+            "SELECT COUNT(*) FROM sales_return_batch_items"
+        ).fetchone()[0]
+
+        assert product["quantity"] == 43
+        assert batch_count == 0
+        assert batch_return_count == 0
 
 def test_admin_can_open_sales_returns(client):
     setup_sales_return_data(client)
@@ -5268,6 +6405,96 @@ def test_staff_cannot_access_inventory_valuation(client):
     assert response.status_code == 302
     assert "/" in response.location
 
+def test_admin_can_open_batch_management(client):
+    from app import get_db
+
+    setup_sales_data(client)
+
+    response = client.get("/batches")
+
+    assert response.status_code == 200
+    assert b"Batch Management" in response.data
+
+def test_batch_management_search_and_status_filters(client):
+    from app import get_db
+    from datetime import datetime, timedelta
+
+    setup_sales_data(client)
+
+    today = datetime.utcnow().date()
+    expiring_date = (today + timedelta(days=5)).isoformat()
+    active_date = (today + timedelta(days=60)).isoformat()
+    expired_date = (today - timedelta(days=5)).isoformat()
+
+    with client.application.app_context():
+        conn = get_db()
+
+        product_id = conn.execute(
+            "SELECT id FROM products WHERE name = ?",
+            ("Sales Test Product",)
+        ).fetchone()["id"]
+
+        conn.executemany(
+            """
+            INSERT INTO product_batches (
+                product_id, batch_number, expiry_date, quantity
+            )
+            VALUES (?, ?, ?, ?)
+            """,
+            [
+                (product_id, "EXPIRING-001", expiring_date, 10),
+                (product_id, "ACTIVE-001", active_date, 20),
+                (product_id, "EXPIRED-001", expired_date, 5),
+                (product_id, "DEPLETED-001", active_date, 0),
+            ]
+        )
+        conn.commit()
+
+    response = client.get("/batches?search=EXPIRING-001")
+    assert response.status_code == 200
+    assert b"EXPIRING-001" in response.data
+    assert b"ACTIVE-001" not in response.data
+
+    response = client.get("/batches?status=expiring")
+    assert b"EXPIRING-001" in response.data
+    assert b"ACTIVE-001" not in response.data
+
+    response = client.get("/batches?status=expired")
+    assert b"EXPIRED-001" in response.data
+    assert b"EXPIRING-001" not in response.data
+
+    response = client.get("/batches?status=depleted")
+    assert b"DEPLETED-001" in response.data
+    assert b"ACTIVE-001" not in response.data
+
+def test_staff_cannot_access_batch_management(client):
+    from app import create_user, get_db
+
+    with client.application.app_context():
+        assert create_user(
+            "batch_staff",
+            "StaffPassword123!"
+        )
+
+        conn = get_db()
+        conn.execute(
+            "UPDATE users SET role = 'staff' WHERE username = ?",
+            ("batch_staff",)
+        )
+        conn.commit()
+
+    client.post(
+        "/login",
+        data={
+            "username": "batch_staff",
+            "password": "StaffPassword123!"
+        }
+    )
+
+    response = client.get("/batches")
+
+    assert response.status_code == 302
+    assert "/" in response.location
 
 def test_admin_can_open_barcode_management(client):
     setup_sales_data(client)

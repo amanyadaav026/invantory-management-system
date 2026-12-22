@@ -558,6 +558,88 @@ def init_db():
             ON sales_invoice_items(invoice_id)
         """)
 
+        # Create product batches table
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS product_batches (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                product_id INTEGER NOT NULL,
+                batch_number TEXT NOT NULL,
+                manufacturing_date TEXT,
+                expiry_date TEXT NOT NULL,
+                quantity INTEGER NOT NULL DEFAULT 0
+                    CHECK (quantity >= 0),
+                received_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                FOREIGN KEY (product_id)
+                    REFERENCES products(id) ON DELETE RESTRICT,
+                UNIQUE (product_id, batch_number)
+            )
+        """)
+
+        conn.execute("""
+            CREATE INDEX IF NOT EXISTS idx_product_batches_product
+            ON product_batches(product_id)
+        """)
+
+        conn.execute("""
+            CREATE INDEX IF NOT EXISTS idx_product_batches_expiry
+            ON product_batches(expiry_date)
+        """)
+
+        # Track batches allocated to sales invoice items
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS sales_invoice_batch_items (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                invoice_item_id INTEGER NOT NULL,
+                batch_id INTEGER NOT NULL,
+                quantity INTEGER NOT NULL
+                    CHECK (quantity > 0),
+                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                FOREIGN KEY (invoice_item_id)
+                    REFERENCES sales_invoice_items(id) ON DELETE CASCADE,
+                FOREIGN KEY (batch_id)
+                    REFERENCES product_batches(id) ON DELETE RESTRICT,
+                UNIQUE (invoice_item_id, batch_id)
+            )
+        """)
+
+        conn.execute("""
+            CREATE INDEX IF NOT EXISTS idx_invoice_batch_invoice_item
+            ON sales_invoice_batch_items(invoice_item_id)
+        """)
+
+        conn.execute("""
+            CREATE INDEX IF NOT EXISTS idx_invoice_batch_batch
+            ON sales_invoice_batch_items(batch_id)
+        """)
+
+        # Track batches restored through sales returns
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS sales_return_batch_items (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                return_item_id INTEGER NOT NULL,
+                batch_id INTEGER NOT NULL,
+                quantity INTEGER NOT NULL
+                    CHECK (quantity > 0),
+                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                FOREIGN KEY (return_item_id)
+                    REFERENCES sales_return_items(id) ON DELETE CASCADE,
+                FOREIGN KEY (batch_id)
+                    REFERENCES product_batches(id) ON DELETE RESTRICT,
+                UNIQUE (return_item_id, batch_id)
+            )
+        """)
+
+        conn.execute("""
+            CREATE INDEX IF NOT EXISTS idx_return_batch_return_item
+            ON sales_return_batch_items(return_item_id)
+        """)
+
+        conn.execute("""
+            CREATE INDEX IF NOT EXISTS idx_return_batch_batch
+            ON sales_return_batch_items(batch_id)
+        """)
+
         conn.commit()
 
     except sqlite3.Error:
@@ -1458,9 +1540,69 @@ def sales_management():
                 if (
                     not math.isfinite(product["price"])
                     or product["price"] < 0
-                    or quantity > product["quantity"]
                 ):
                     raise ValueError
+
+                # Calculate legacy (unbatched) stock.
+                batch_total = conn.execute(
+                    """
+                    SELECT COALESCE(SUM(quantity), 0)
+                    FROM product_batches
+                    WHERE product_id = ?
+                    """,
+                    (product_id,)
+                ).fetchone()[0]
+
+                legacy_quantity = product["quantity"] - batch_total
+
+                if legacy_quantity < 0:
+                    raise ValueError
+
+                # Fetch non-expired batches in FEFO order.
+                today = datetime.now().date().isoformat()
+
+                valid_batches = conn.execute(
+                    """
+                    SELECT id, quantity
+                    FROM product_batches
+                    WHERE product_id = ?
+                      AND quantity > 0
+                      AND expiry_date >= ?
+                    ORDER BY expiry_date ASC, id ASC
+                    """,
+                    (product_id, today)
+                ).fetchall()
+
+                available_batch_quantity = sum(
+                    batch["quantity"] for batch in valid_batches
+                )
+
+                available_quantity = (
+                    legacy_quantity + available_batch_quantity
+                )
+
+                if quantity > available_quantity:
+                    raise ValueError
+
+                # Prepare FEFO batch allocation.
+                remaining_quantity = quantity
+                batch_allocations = []
+
+                for batch in valid_batches:
+                    if remaining_quantity <= 0:
+                        break
+
+                    allocated_quantity = min(
+                        remaining_quantity,
+                        batch["quantity"]
+                    )
+
+                    batch_allocations.append({
+                        "batch_id": batch["id"],
+                        "quantity": allocated_quantity
+                    })
+
+                    remaining_quantity -= allocated_quantity
 
                 unit_price = round(product["price"], 2)
                 line_total = round(quantity * unit_price, 2)
@@ -1470,7 +1612,8 @@ def sales_management():
                     "name": product["name"],
                     "quantity": quantity,
                     "unit_price": unit_price,
-                    "line_total": line_total
+                    "line_total": line_total,
+                    "batch_allocations": batch_allocations
                 })
 
             subtotal = round(
@@ -1550,6 +1693,40 @@ def sales_management():
                         item["line_total"]
                     )
                 )
+
+                invoice_item_id = conn.execute(
+                    """
+                    SELECT last_insert_rowid()
+                    """
+                ).fetchone()[0]
+
+                for allocation in item["batch_allocations"]:
+                    conn.execute(
+                        """
+                        UPDATE product_batches
+                        SET quantity = quantity - ?
+                        WHERE id = ? AND quantity >= ?
+                        """,
+                        (
+                            allocation["quantity"],
+                            allocation["batch_id"],
+                            allocation["quantity"]
+                        )
+                    )
+
+                    conn.execute(
+                        """
+                        INSERT INTO sales_invoice_batch_items (
+                            invoice_item_id, batch_id, quantity
+                        )
+                        VALUES (?, ?, ?)
+                        """,
+                        (
+                            invoice_item_id,
+                            allocation["batch_id"],
+                            allocation["quantity"]
+                        )
+                    )
 
                 conn.execute(
                     """
@@ -1837,6 +2014,58 @@ def sales_returns():
                 ):
                     raise ValueError
 
+                # Find original batch allocations and previous returns.
+                original_batches = conn.execute(
+                    """
+                    SELECT
+                        sib.batch_id,
+                        sib.quantity AS sold_quantity,
+                        COALESCE(
+                            (
+                                SELECT SUM(srb.quantity)
+                                FROM sales_return_batch_items srb
+                                JOIN sales_return_items sri
+                                    ON sri.id = srb.return_item_id
+                                WHERE sri.invoice_item_id = ?
+                                  AND srb.batch_id = sib.batch_id
+                            ),
+                            0
+                        ) AS returned_quantity
+                    FROM sales_invoice_batch_items sib
+                    WHERE sib.invoice_item_id = ?
+                    ORDER BY sib.id ASC
+                    """,
+                    (item_id, item_id)
+                ).fetchall()
+
+                batch_allocations = []
+                remaining_batch_return = quantity
+
+                for original_batch in original_batches:
+                    batch_remaining = (
+                        original_batch["sold_quantity"]
+                        - original_batch["returned_quantity"]
+                    )
+
+                    if batch_remaining <= 0:
+                        continue
+
+                    restore_quantity = min(
+                        remaining_batch_return,
+                        batch_remaining
+                    )
+
+                    if restore_quantity > 0:
+                        batch_allocations.append({
+                            "batch_id": original_batch["batch_id"],
+                            "quantity": restore_quantity
+                        })
+
+                        remaining_batch_return -= restore_quantity
+
+                    if remaining_batch_return <= 0:
+                        break
+
                 product = conn.execute(
                     """
                     SELECT id, name, quantity
@@ -1864,7 +2093,8 @@ def sales_returns():
                     "product_name": invoice_item["product_name"],
                     "quantity": quantity,
                     "unit_price": unit_price,
-                    "refund_amount": refund_amount
+                    "refund_amount": refund_amount,
+                    "batch_allocations": batch_allocations
                 })
 
             total_refund = round(total_refund, 2)
@@ -1945,6 +2175,37 @@ def sales_returns():
                         item["refund_amount"]
                     )
                 )
+
+                return_item_id = conn.execute(
+                    "SELECT last_insert_rowid()"
+                ).fetchone()[0]
+
+                for allocation in item["batch_allocations"]:
+                    conn.execute(
+                        """
+                        UPDATE product_batches
+                        SET quantity = quantity + ?
+                        WHERE id = ?
+                        """,
+                        (
+                            allocation["quantity"],
+                            allocation["batch_id"]
+                        )
+                    )
+
+                    conn.execute(
+                        """
+                        INSERT INTO sales_return_batch_items (
+                            return_item_id, batch_id, quantity
+                        )
+                        VALUES (?, ?, ?)
+                        """,
+                        (
+                            return_item_id,
+                            allocation["batch_id"],
+                            allocation["quantity"]
+                        )
+                    )
 
                 conn.execute(
                     """
@@ -2457,6 +2718,142 @@ def inventory_valuation():
         lowest_value_products=lowest_value_products
     )
 
+@app.route("/batches")
+@admin_required
+def batch_management():
+    conn = get_db()
+
+    today = datetime.utcnow().date()
+    today_string = today.isoformat()
+    expiry_limit = (today + timedelta(days=30)).isoformat()
+
+    search = request.args.get("search", "").strip()
+    status_filter = request.args.get("status", "all").strip().lower()
+
+    allowed_statuses = {
+        "all", "active", "expiring", "expired", "depleted"
+    }
+
+    if status_filter not in allowed_statuses:
+        status_filter = "all"
+
+    query = """
+        SELECT
+            b.id,
+            b.product_id,
+            b.batch_number,
+            b.manufacturing_date,
+            b.expiry_date,
+            b.quantity,
+            b.received_at,
+            p.name AS product_name,
+            p.sku
+        FROM product_batches b
+        JOIN products p ON p.id = b.product_id
+        WHERE 1 = 1
+    """
+
+    params = []
+
+    if search:
+        query += """
+            AND (
+                p.name LIKE ?
+                OR p.sku LIKE ?
+                OR b.batch_number LIKE ?
+            )
+        """
+        search_value = f"%{search}%"
+        params.extend([
+            search_value,
+            search_value,
+            search_value
+        ])
+
+    if status_filter == "depleted":
+        query += " AND b.quantity = 0"
+    elif status_filter == "expired":
+        query += """
+            AND b.quantity > 0
+            AND b.expiry_date < ?
+        """
+        params.append(today_string)
+    elif status_filter == "expiring":
+        query += """
+            AND b.quantity > 0
+            AND b.expiry_date >= ?
+            AND b.expiry_date <= ?
+        """
+        params.extend([today_string, expiry_limit])
+    elif status_filter == "active":
+        query += """
+            AND b.quantity > 0
+            AND b.expiry_date > ?
+        """
+        params.append(expiry_limit)
+
+    query += """
+        ORDER BY
+            CASE
+                WHEN b.quantity = 0 THEN 3
+                WHEN b.expiry_date < ? THEN 0
+                ELSE 1
+            END,
+            b.expiry_date ASC,
+            p.name COLLATE NOCASE
+    """
+    params.append(today_string)
+
+    batches = conn.execute(query, params).fetchall()
+
+    summary = conn.execute(
+        """
+        SELECT
+            COUNT(*) AS total_batches,
+            SUM(CASE WHEN quantity > 0 THEN 1 ELSE 0 END)
+                AS stocked_batches,
+            SUM(
+                CASE
+                    WHEN quantity > 0 AND expiry_date < ?
+                    THEN 1 ELSE 0
+                END
+            ) AS expired_batches,
+            SUM(
+                CASE
+                    WHEN quantity > 0
+                    AND expiry_date >= ?
+                    AND expiry_date <= ?
+                    THEN 1 ELSE 0
+                END
+            ) AS expiring_batches,
+            SUM(
+                CASE WHEN quantity = 0 THEN 1 ELSE 0 END
+            ) AS depleted_batches,
+            SUM(
+                CASE
+                    WHEN quantity > 0 AND expiry_date < ?
+                    THEN quantity ELSE 0
+                END
+            ) AS expired_units
+        FROM product_batches
+        """,
+        (
+            today_string,
+            today_string,
+            expiry_limit,
+            today_string
+        )
+    ).fetchone()
+
+    return render_template(
+        "batches.html",
+        batches=batches,
+        summary=summary,
+        search=search,
+        status_filter=status_filter,
+        today=today_string,
+        expiry_limit=expiry_limit
+    )
 
 @app.route("/inventory-valuation/export")
 @admin_required
@@ -2896,6 +3293,21 @@ def receive_purchase_order(order_id):
             "received_quantity"
         )
 
+        batch_details = {}
+
+        for item_id in item_ids:
+            batch_details[item_id] = {
+                "batch_number": request.form.get(
+                    f"batch_number_{item_id}", ""
+                ).strip(),
+                "manufacturing_date": request.form.get(
+                    f"manufacturing_date_{item_id}", ""
+                ).strip(),
+                "expiry_date": request.form.get(
+                    f"expiry_date_{item_id}", ""
+                ).strip()
+            }
+
         try:
             if (
                 not item_ids
@@ -2978,6 +3390,101 @@ def receive_purchase_order(order_id):
 
                 if product is None:
                     raise ValueError
+
+                batch = batch_details[item_id]
+
+                batch_number = batch["batch_number"]
+                manufacturing_date = batch["manufacturing_date"]
+                expiry_date = batch["expiry_date"]
+
+                if (
+                    not batch_number
+                    or len(batch_number) > 50
+                    or not expiry_date
+                ):
+                    raise ValueError
+
+                try:
+                    parsed_expiry = datetime.strptime(
+                        expiry_date, "%Y-%m-%d"
+                    )
+
+                    if parsed_expiry.strftime("%Y-%m-%d") != expiry_date:
+                        raise ValueError
+
+                    parsed_manufacturing = None
+
+                    if manufacturing_date:
+                        parsed_manufacturing = datetime.strptime(
+                            manufacturing_date, "%Y-%m-%d"
+                        )
+
+                        if (
+                            parsed_manufacturing.strftime("%Y-%m-%d")
+                            != manufacturing_date
+                        ):
+                            raise ValueError
+
+                except ValueError:
+                    raise ValueError
+
+                if (
+                    parsed_manufacturing is not None
+                    and parsed_manufacturing > parsed_expiry
+                ):
+                    raise ValueError
+
+                manufacturing_date_value = (
+                    manufacturing_date or None
+                )
+
+                existing_batch = conn.execute(
+                    """
+                    SELECT id, manufacturing_date, expiry_date
+                    FROM product_batches
+                    WHERE product_id = ?
+                      AND batch_number = ?
+                    """,
+                    (product["id"], batch_number)
+                ).fetchone()
+
+                if existing_batch:
+                    if (
+                        existing_batch["manufacturing_date"]
+                        != manufacturing_date_value
+                        or existing_batch["expiry_date"] != expiry_date
+                    ):
+                        raise ValueError
+
+                    conn.execute(
+                        """
+                        UPDATE product_batches
+                        SET quantity = quantity + ?
+                        WHERE id = ?
+                        """,
+                        (received_now, existing_batch["id"])
+                    )
+
+                else:
+                    conn.execute(
+                        """
+                        INSERT INTO product_batches (
+                            product_id,
+                            batch_number,
+                            manufacturing_date,
+                            expiry_date,
+                            quantity
+                        )
+                        VALUES (?, ?, ?, ?, ?)
+                        """,
+                        (
+                            product["id"],
+                            batch_number,
+                            manufacturing_date_value,
+                            expiry_date,
+                            received_now
+                        )
+                    )
 
                 previous_quantity = product["quantity"]
                 new_quantity = previous_quantity + received_now
@@ -3402,6 +3909,105 @@ def home():
         ORDER BY id DESC
     """).fetchall()
 
+    # Batch expiry alerts (Admin only)
+    expiry_alerts = {
+        "expired_batches": 0,
+        "expired_units": 0,
+        "expiring_batches": 0,
+        "expiring_units": 0,
+        "expired_products": [],
+        "expiring_products": []
+    }
+
+    if session.get("role") == "admin":
+        today = datetime.utcnow().date().isoformat()
+        expiry_limit = (
+            datetime.utcnow().date() + timedelta(days=30)
+        ).isoformat()
+
+        expiry_summary = conn.execute(
+            """
+            SELECT
+                SUM(
+                    CASE
+                        WHEN quantity > 0 AND expiry_date < ?
+                        THEN 1 ELSE 0
+                    END
+                ) AS expired_batches,
+                SUM(
+                    CASE
+                        WHEN quantity > 0 AND expiry_date < ?
+                        THEN quantity ELSE 0
+                    END
+                ) AS expired_units,
+                SUM(
+                    CASE
+                        WHEN quantity > 0
+                        AND expiry_date >= ?
+                        AND expiry_date <= ?
+                        THEN 1 ELSE 0
+                    END
+                ) AS expiring_batches,
+                SUM(
+                    CASE
+                        WHEN quantity > 0
+                        AND expiry_date >= ?
+                        AND expiry_date <= ?
+                        THEN quantity ELSE 0
+                    END
+                ) AS expiring_units
+            FROM product_batches
+            """,
+            (
+                today, today,
+                today, expiry_limit,
+                today, expiry_limit
+            )
+        ).fetchone()
+
+        expiry_alerts.update({
+            "expired_batches": expiry_summary["expired_batches"] or 0,
+            "expired_units": expiry_summary["expired_units"] or 0,
+            "expiring_batches": expiry_summary["expiring_batches"] or 0,
+            "expiring_units": expiry_summary["expiring_units"] or 0
+        })
+
+        expiry_alerts["expired_products"] = conn.execute(
+            """
+            SELECT
+                p.name AS product_name,
+                p.sku,
+                b.batch_number,
+                b.expiry_date,
+                b.quantity
+            FROM product_batches b
+            JOIN products p ON p.id = b.product_id
+            WHERE b.quantity > 0 AND b.expiry_date < ?
+            ORDER BY b.expiry_date ASC
+            LIMIT 5
+            """,
+            (today,)
+        ).fetchall()
+
+        expiry_alerts["expiring_products"] = conn.execute(
+            """
+            SELECT
+                p.name AS product_name,
+                p.sku,
+                b.batch_number,
+                b.expiry_date,
+                b.quantity
+            FROM product_batches b
+            JOIN products p ON p.id = b.product_id
+            WHERE b.quantity > 0
+              AND b.expiry_date >= ?
+              AND b.expiry_date <= ?
+            ORDER BY b.expiry_date ASC
+            LIMIT 5
+            """,
+            (today, expiry_limit)
+        ).fetchall()
+
     # Global out-of-stock products
     out_of_stock_products = conn.execute("""
         SELECT * FROM products
@@ -3580,7 +4186,8 @@ def home():
         out_of_stock_products=out_of_stock_products,
         category_analytics=category_analytics,
         stock_movement_analytics=stock_movement_analytics,
-        business_intelligence=business_intelligence
+        business_intelligence=business_intelligence,
+        expiry_alerts=expiry_alerts
     )
 
 def safe_csv_cell(value):
@@ -3926,6 +4533,19 @@ REQUIRED_BACKUP_TABLES = {
         "id", "purchase_order_id", "product_id",
         "product_name", "quantity", "received_quantity",
         "unit_price", "line_total"
+    },
+    "product_batches": {
+        "id", "product_id", "batch_number",
+        "manufacturing_date", "expiry_date",
+        "quantity", "received_at", "created_at"
+    },
+    "sales_invoice_batch_items": {
+        "id", "invoice_item_id", "batch_id",
+        "quantity", "created_at"
+    },
+    "sales_return_batch_items": {
+        "id", "return_item_id", "batch_id",
+        "quantity", "created_at"
     },
 }
 
@@ -4298,6 +4918,23 @@ def delete_product(product_id):
 
     name, category, quantity, price, sku = product
 
+    batch_count = conn.execute(
+        """
+        SELECT COUNT(*)
+        FROM product_batches
+        WHERE product_id = ?
+        """,
+        (product_id,)
+    ).fetchone()[0]
+
+    if batch_count > 0:
+        flash(
+            "Product cannot be deleted because batch records exist. "
+            "Preserve batch history for inventory tracking.",
+            "error"
+        )
+        return redirect(url_for("home"))
+
     log_activity(
         conn,
         "Product Deleted",
@@ -4382,6 +5019,22 @@ def edit_product(product_id):
 
     old_name, old_category, previous_quantity, old_price, old_sku = old_product
 
+    batch_total = conn.execute(
+        """
+        SELECT COALESCE(SUM(quantity), 0)
+        FROM product_batches
+        WHERE product_id = ?
+        """,
+        (product_id,)
+    ).fetchone()[0]
+
+    if quantity < batch_total:
+        flash(
+            f"Product quantity cannot be less than its batch stock "
+            f"({batch_total}).",
+            "error"
+        )
+        return redirect(url_for("home"))
     conn.execute("""
         UPDATE products
         SET name = ?,
@@ -4467,17 +5120,78 @@ def update_stock(product_id):
 
         product_name, current_quantity, product_sku = product
 
-        if action == "out" and quantity_change > current_quantity:
+        # Fetch existing batch stock in FEFO order.
+        batches = conn.execute(
+            """
+            SELECT id, quantity
+            FROM product_batches
+            WHERE product_id = ?
+              AND quantity > 0
+            ORDER BY expiry_date ASC, id ASC
+            """,
+            (product_id,)
+        ).fetchall()
+
+        batch_total = sum(
+            batch["quantity"] for batch in batches
+        )
+
+        # Stock not assigned to any batch is legacy stock.
+        legacy_quantity = current_quantity - batch_total
+
+        if legacy_quantity < 0:
             conn.rollback()
-            flash("Stock out quantity cannot exceed available stock.", "error")
+            flash(
+                "Batch stock exceeds total product stock. "
+                "Please review inventory.",
+                "error"
+            )
             return redirect(url_for("home"))
 
-        if action == "in":
-            new_quantity = current_quantity + quantity_change
-            movement_action = "Stock In"
-        else:
+        if action == "out":
+            if quantity_change > current_quantity:
+                conn.rollback()
+                flash(
+                    "Stock out quantity cannot exceed available stock.",
+                    "error"
+                )
+                return redirect(url_for("home"))
+
+            remaining_to_deduct = quantity_change
+
+            # Deduct batch stock using FEFO.
+            for batch in batches:
+                if remaining_to_deduct <= 0:
+                    break
+
+                deduct_quantity = min(
+                    remaining_to_deduct,
+                    batch["quantity"]
+                )
+
+                conn.execute(
+                    """
+                    UPDATE product_batches
+                    SET quantity = quantity - ?
+                    WHERE id = ?
+                      AND quantity >= ?
+                    """,
+                    (
+                        deduct_quantity,
+                        batch["id"],
+                        deduct_quantity
+                    )
+                )
+
+                remaining_to_deduct -= deduct_quantity
+
             new_quantity = current_quantity - quantity_change
             movement_action = "Stock Out"
+
+        else:
+            # Stock In is added to legacy unbatched stock.
+            new_quantity = current_quantity + quantity_change
+            movement_action = "Stock In"
 
         conn.execute(
             "UPDATE products SET quantity = ? WHERE id = ?",
