@@ -14,6 +14,9 @@ import math
 import time
 import tempfile
 import re
+import barcode
+from barcode.writer import ImageWriter
+import qrcode
 
 load_dotenv()
 
@@ -2489,6 +2492,110 @@ def export_inventory_valuation():
             "Content-Disposition":
             "attachment; filename=stocktrack_inventory_valuation.csv"
         }
+    )
+
+@app.route("/barcodes")
+@admin_required
+def barcode_management():
+    conn = get_db()
+
+    products = conn.execute("""
+        SELECT id, sku, name, category, quantity
+        FROM products
+        ORDER BY name COLLATE NOCASE
+    """).fetchall()
+
+    return render_template(
+        "barcodes.html",
+        products=products
+    )
+
+
+@app.route("/barcodes/<int:product_id>/barcode.png")
+@admin_required
+def generate_product_barcode(product_id):
+    conn = get_db()
+
+    product = conn.execute("""
+        SELECT id, sku, name
+        FROM products
+        WHERE id = ?
+    """, (product_id,)).fetchone()
+
+    if product is None:
+        return "Product not found", 404
+
+    if not product["sku"]:
+        return "Product SKU not available", 400
+
+    barcode_class = barcode.get(
+        "code128",
+        product["sku"],
+        writer=ImageWriter()
+    )
+
+    output = io.BytesIO()
+
+    barcode_class.write(
+        output,
+        options={
+            "module_width": 0.3,
+            "module_height": 15,
+            "quiet_zone": 2
+        }
+    )
+
+    output.seek(0)
+
+    return send_file(
+        output,
+        mimetype="image/png",
+        download_name=f"{product['sku']}_barcode.png"
+    )
+
+
+@app.route("/barcodes/<int:product_id>/qr.png")
+@admin_required
+def generate_product_qr(product_id):
+    conn = get_db()
+
+    product = conn.execute("""
+        SELECT id, sku, name
+        FROM products
+        WHERE id = ?
+    """, (product_id,)).fetchone()
+
+    if product is None:
+        return "Product not found", 404
+
+    if not product["sku"]:
+        return "Product SKU not available", 400
+
+    qr = qrcode.QRCode(
+        version=1,
+        box_size=10,
+        border=4
+    )
+
+    qr.add_data(
+        f"StockTrack|SKU:{product['sku']}|Product ID:{product['id']}"
+    )
+
+    qr.make(fit=True)
+
+    image = qr.make_image(
+        fill_color="black",
+        back_color="white"
+    )
+
+    output = io.BytesIO()
+    image.save(output, format="PNG")
+    output.seek(0)
+
+    return send_file(
+        output,
+        mimetype="image/png",
+        download_name=f"{product['sku']}_qr.png"
     )
 
 @app.route("/purchase-orders", methods=["GET", "POST"])

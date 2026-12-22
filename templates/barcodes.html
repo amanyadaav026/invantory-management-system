@@ -1,0 +1,199 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Barcode Management | StockTrack</title>
+
+    <link
+        rel="stylesheet"
+        href="{{ url_for('static', filename='css/barcodes.css') }}"
+    >
+</head>
+<body>
+
+<div class="page-container">
+
+    <header class="topbar">
+        <a href="{{ url_for('home') }}" class="brand">◆ StockTrack</a>
+        <a href="{{ url_for('home') }}" class="back-link">← Dashboard</a>
+    </header>
+
+    <main class="main-content">
+
+        <section class="page-heading">
+            <div>
+                <p class="eyebrow">INVENTORY OPERATIONS</p>
+                <h1>Barcode & QR Management</h1>
+                <p class="subtitle">
+                    Generate, view and print product barcodes and QR code labels.
+                </p>
+            </div>
+            <button
+                class="print-all-btn"
+                onclick="document.body.classList.add('print-all'); window.print(); document.body.classList.remove('print-all');"
+            >
+                Print All Labels
+            </button>
+        </section>
+
+        <section class="search-card">
+            <label for="product-search">Search Products</label>
+            <input
+                type="search"
+                id="product-search"
+                placeholder="Search by product name or SKU..."
+                autocomplete="off"
+            >
+            <p class="search-hint">
+                Search using product name or SKU.
+            </p>
+        </section>
+
+        <section class="products-section">
+
+            <div class="section-heading">
+                <div>
+                    <h2>Product Labels</h2>
+                    <p>Generated using each product's existing StockTrack SKU.</p>
+                </div>
+                <span class="product-count">
+                    {{ products|length }} Products
+                </span>
+            </div>
+
+            {% if products %}
+
+                <div class="barcode-grid" id="barcode-grid">
+
+                    {% for product in products %}
+
+                        <article
+                            class="barcode-card"
+                            data-name="{{ product.name|lower }}"
+                            data-sku="{{ product.sku|lower }}"
+                        >
+
+                            <div class="product-info">
+                                <span class="sku-label">{{ product.sku }}</span>
+                                <h3>{{ product.name }}</h3>
+                                <p>{{ product.category }}</p>
+                                <span class="stock-info">
+                                    Available Stock: {{ product.quantity }}
+                                </span>
+                            </div>
+
+                            <div class="code-section">
+
+                                <div class="code-box">
+                                    <p>PRODUCT BARCODE</p>
+                                    <img
+                                        src="{{ url_for(
+                                            'generate_product_barcode',
+                                            product_id=product.id
+                                        ) }}"
+                                        alt="Barcode for {{ product.name }}"
+                                    >
+                                    <span>{{ product.sku }}</span>
+                                </div>
+
+                                <div class="code-box qr-box">
+                                    <p>PRODUCT QR CODE</p>
+                                    <img
+                                        src="{{ url_for(
+                                            'generate_product_qr',
+                                            product_id=product.id
+                                        ) }}"
+                                        alt="QR code for {{ product.name }}"
+                                    >
+                                </div>
+
+                            </div>
+
+                            <button
+                                class="print-label-btn"
+                                onclick="printProductLabel(this)"
+                            >
+                                Print Label
+                            </button>
+
+                        </article>
+
+                    {% endfor %}
+
+                </div>
+
+                <p class="no-results" id="no-results" hidden>
+                    No matching products found.
+                </p>
+
+            {% else %}
+
+                <div class="empty-state">
+                    <h3>No Products Available</h3>
+                    <p>Add products to your inventory to generate barcode labels.</p>
+                </div>
+
+            {% endif %}
+
+        </section>
+
+    </main>
+
+</div>
+
+<script>
+    const searchInput = document.getElementById("product-search");
+    const cards = document.querySelectorAll(".barcode-card");
+    const noResults = document.getElementById("no-results");
+
+    if (searchInput) {
+        searchInput.addEventListener("input", function () {
+            const query = this.value.trim().toLowerCase();
+            let visibleCount = 0;
+
+            cards.forEach(function (card) {
+                const name = card.dataset.name || "";
+                const sku = card.dataset.sku || "";
+
+                const matches =
+                    name.includes(query) || sku.includes(query);
+
+                card.hidden = !matches;
+
+                if (matches) {
+                    visibleCount++;
+                }
+            });
+
+            if (noResults) {
+                noResults.hidden = visibleCount !== 0;
+            }
+        });
+    }
+
+    function printProductLabel(button) {
+        const selectedCard = button.closest(".barcode-card");
+        
+        if (!selectedCard) {
+            return;
+        }
+        
+        document.body.classList.remove("print-all");
+        
+        cards.forEach(function (card) {
+            card.classList.remove("print-selected");
+        });
+        
+        selectedCard.classList.add("print-selected");
+        
+        window.addEventListener("afterprint", function cleanup() {
+            selectedCard.classList.remove("print-selected");
+            window.removeEventListener("afterprint", cleanup);
+        });
+        
+        window.print();
+    }
+</script>
+</body>
+</html>

@@ -4267,6 +4267,13 @@ def setup_sales_data(client):
         )
         product_id = product_cursor.lastrowid
 
+        sku = f"ST-{product_id:04d}"
+
+        conn.execute(
+            "UPDATE products SET sku = ? WHERE id = ?",
+            (sku, product_id)
+        )
+
         conn.commit()
 
     return customer_id, product_id
@@ -5257,6 +5264,85 @@ def test_staff_cannot_access_inventory_valuation(client):
     )
 
     response = client.get("/inventory-valuation")
+
+    assert response.status_code == 302
+    assert "/" in response.location
+
+
+def test_admin_can_open_barcode_management(client):
+    setup_sales_data(client)
+
+    response = client.get("/barcodes")
+
+    assert response.status_code == 200
+    assert b"Barcode & QR Management" in response.data
+    assert b"Sales Test Product" in response.data
+    assert b"ST-" in response.data
+
+
+def test_product_barcode_returns_png(client):
+    _, product_id = setup_sales_data(client)
+
+    response = client.get(
+        f"/barcodes/{product_id}/barcode.png"
+    )
+
+    assert response.status_code == 200
+    assert response.mimetype == "image/png"
+    assert response.data.startswith(b"\x89PNG\r\n\x1a\n")
+
+
+def test_product_qr_returns_png(client):
+    _, product_id = setup_sales_data(client)
+
+    response = client.get(
+        f"/barcodes/{product_id}/qr.png"
+    )
+
+    assert response.status_code == 200
+    assert response.mimetype == "image/png"
+    assert response.data.startswith(b"\x89PNG\r\n\x1a\n")
+
+
+def test_barcode_routes_return_404_for_missing_product(client):
+    login_as_supplier_admin(client)
+
+    barcode_response = client.get(
+        "/barcodes/999999/barcode.png"
+    )
+    qr_response = client.get(
+        "/barcodes/999999/qr.png"
+    )
+
+    assert barcode_response.status_code == 404
+    assert qr_response.status_code == 404
+
+
+def test_staff_cannot_access_barcode_management(client):
+    from app import create_user, get_db
+
+    with client.application.app_context():
+        assert create_user(
+            "barcode_staff",
+            "StaffPassword123!"
+        )
+
+        conn = get_db()
+        conn.execute(
+            "UPDATE users SET role = 'staff' WHERE username = ?",
+            ("barcode_staff",)
+        )
+        conn.commit()
+
+    client.post(
+        "/login",
+        data={
+            "username": "barcode_staff",
+            "password": "StaffPassword123!"
+        }
+    )
+
+    response = client.get("/barcodes")
 
     assert response.status_code == 302
     assert "/" in response.location
